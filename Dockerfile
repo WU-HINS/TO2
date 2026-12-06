@@ -62,9 +62,8 @@ RUN go build -trimpath -ldflags='-s -w -buildid=' -o /out/oauth2-adapter .
 # distroless/static: CA 证书 + tzdata + /etc/passwd，无 shell，攻击面最小
 FROM gcr.io/distroless/static-debian12:nonroot
 
-LABEL org.opencontainers.image.title="oauth2-adapter" \
-      org.opencontainers.image.description="OAuth2/OIDC gateway adapter: env-configured, static binary, non-root" \
-      org.opencontainers.image.licenses="MIT"
+LABEL org.opencontainers.image.title="TO2" \
+      org.opencontainers.image.description="OAuth2/OIDC translation gateway: env-configured, static binary, non-root"
 
 # 单一静态二进制，不附带任何额外文件
 COPY --from=build /out/oauth2-adapter /usr/local/bin/oauth2-adapter
