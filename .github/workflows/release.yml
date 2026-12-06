@@ -156,11 +156,16 @@ jobs:
           set -eu
           tag="${{ github.ref_name }}"
           minor="${tag%.*}"
-          docker buildx imagetools create \
-            -t "${{ env.IMAGE }}:${tag}" \
-            -t "${{ env.IMAGE }}:${minor}" \
-            -t "${{ env.IMAGE }}:latest" \
-            $(printf "${{ env.IMAGE }}@sha256:%s " *)
+
+          # latest 只在正式版上移动：v1.2.0 会推，v1.2.0-rc.1 不会。
+          tags="-t ${{ env.IMAGE }}:${tag} -t ${{ env.IMAGE }}:${minor}"
+          case "${tag}" in
+            *-*) echo "pre-release ${tag}: not moving latest" ;;
+            *)   tags="${tags} -t ${{ env.IMAGE }}:latest" ;;
+          esac
+
+          # shellcheck disable=SC2086
+          docker buildx imagetools create ${tags} $(printf "${{ env.IMAGE }}@sha256:%s " *)
           docker buildx imagetools inspect "${{ env.IMAGE }}:${tag}"
 
   publish:
@@ -184,3 +189,4 @@ jobs:
             dist/*.tar.gz
             dist/SHA256SUMS
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
