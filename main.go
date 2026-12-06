@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -14,7 +15,20 @@ import (
 	"time"
 )
 
+// version is stamped at build time (-X main.version=...).
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println(version)
+		os.Exit(0)
+	}
+
+	// Container probes have no shell available (distroless): the binary probes itself.
+	if len(os.Args) > 1 && (os.Args[1] == "-health" || os.Args[1] == "--health") {
+		os.Exit(healthCheck())
+	}
+
 	_ = flag.Bool("print-jwks", false, "removed: the gateway no longer signs tokens")
 	flag.Parse()
 
@@ -120,4 +134,30 @@ func orNone(list []string) string {
 	}
 
 	return strings.Join(list, ", ")
+}
+
+// healthCheck is the container probe: GET /healthz on the local listener.
+func healthCheck() int {
+	addr := envOr("ADAPTER_ADDR", ":8080")
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+
+	client := &http.Client{Timeout: 2 * time.Second}
+
+	resp, err := client.Get("http://" + addr + "/healthz")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "healthz: %v\n", err)
+
+		return 1
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(os.Stderr, "healthz: status %d\n", resp.StatusCode)
+
+		return 1
+	}
+
+	return 0
 }

@@ -90,6 +90,20 @@ server {
 - 上游收到的 `redirect_uri`、discovery 的 `issuer`、id_token 的 `iss` 都基于这个值；
 - 生产务必显式设 `ADAPTER_ISSUER=https://你的域名`，避免从监听地址推导出 `https://0.0.0.0:8080` 这种占位值。
 
+## 3.7 Compose 与探针
+
+最小编排见根目录 `docker-compose.yml`：只读根文件系统、`cap_drop: ALL`、192 MB 内存上限、`./data` 挂载路由索引。
+
+镜像基于 distroless，没有 shell，所以健康检查用二进制自带的自检：
+
+```yaml
+healthcheck:
+  test: ["CMD", "/usr/local/bin/oauth2-adapter", "-health"]
+```
+
+`-health` 会按 `ADAPTER_ADDR` 请求本机 `/healthz`，200 退出 0，否则退出 1。
+`-version` 打印构建时注入的版本（`-X main.version=...`）。
+
 ## 4. 观测
 
 - `/healthz`：`providers.registered` / `providers.started` / 每个 id 的状态。

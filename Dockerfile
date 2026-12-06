@@ -48,6 +48,8 @@ ENV CGO_ENABLED=0 \
     GOFLAGS=-trimpath \
     GOTOOLCHAIN=local
 
+ARG VERSION=dev
+
 WORKDIR /src
 
 # 先拷 go.mod / go.sum（go.* 同时覆盖两者），命中层缓存
@@ -56,7 +58,7 @@ COPY *.go ./
 COPY adapters ./adapters
 
 # -trimpath 去掉构建路径；-s -w 去符号；-buildid= 让产物可复现
-RUN go build -trimpath -ldflags='-s -w -buildid=' -o /out/oauth2-adapter .
+RUN go build -trimpath -ldflags="-s -w -buildid= -X main.version=${VERSION}" -o /out/oauth2-adapter .
 
 # ── 运行阶段 ──────────────────────────────────────────────────────
 # distroless/static: CA 证书 + tzdata + /etc/passwd，无 shell，攻击面最小

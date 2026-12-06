@@ -1,203 +1,203 @@
-# TO2 · oauth2-adapter
+# TO2
 
 [![ci](https://github.com/WU-HINS/TO2/actions/workflows/ci.yml/badge.svg)](https://github.com/WU-HINS/TO2/actions/workflows/ci.yml)
 [![docker:ci](https://github.com/WU-HINS/TO2/actions/workflows/docker-ci.yml/badge.svg)](https://github.com/WU-HINS/TO2/actions/workflows/docker-ci.yml)
 [![release](https://github.com/WU-HINS/TO2/actions/workflows/release.yml/badge.svg)](https://github.com/WU-HINS/TO2/actions/workflows/release.yml)
+[![ghcr](https://img.shields.io/badge/ghcr.io-wu--hins%2Fto2-blue)](https://github.com/WU-HINS/TO2/pkgs/container/to2)
 
+把「异形 OAuth2」**翻译**成标准 OAuth2 / OIDC 的中间件，让 Logto 能直接接上爱发电这类不标准的 provider。
 
-把「异形 OAuth2」**翻译**成标准 OAuth2 的中间件。
+单二进制、静态编译、无外部依赖、单副本、内存占用约 6–80 MB。
 
-**只翻译协议，不碰令牌**：上游的 `access_token` / `refresh_token` / `id_token`（含它的 iss/aud/sub）
-原样转发；网关不签发、不签名、不改写任何 claim，也不持久化令牌。
+---
 
-## 它做什么 / 不做什么
+## 它做什么
 
-| 翻译（允许） | 不碰（禁止） |
-| --- | --- |
-| 端点路径、参数名 | 重签 id_token |
-| 客户端凭据：下游 id/key → 上游 id/key | 改写 iss / aud / sub |
-| 错误码与错误体 | 注入或映射 claim |
-| `redirect_uri` 白名单、state 校验 | 改写 scope、追加字段 |
-| PKCE（S256）校验 | 存储 / 轮换令牌 |
-
-网关自己只保留两类短命状态（内存，10 分钟内）：授权会话、一次性 code（含对应的上游 code）。
-
-## 两种输出形态（由映射的 `mode` 决定）
-
-| 下游要什么 | `mode` | 网关做什么 |
-| --- | --- | --- |
-| **OAuth2**（Logto `oauth2` 连接器） | `translate`（默认） | 翻译协议；令牌原样转发，不改一字节 |
-| **OIDC**（Logto `oidc` 连接器） | `oidc` | **重新封装**：保留上游令牌，另加一个网关签名的 `id_token`（ES256），并暴露 `/jwks.json` |
-
-```json
-{ "mode": "oidc",
-  "profile": {"userInfo": {"url": "…"}, "fields": {"sub": "id", "name": "username"}} }
+```
+浏览器 → Logto → TO2 → 上游 provider → TO2 → Logto → 浏览器
 ```
 
-- OIDC 模式用**进程内临时密钥**：每次启动生成 **EC P-384（ES384）**，不落盘；`kid` 每次也不同，客户端会因此重新拉 JWKS，不会卡在旧缓存。重启后旧 id_token 失效（本来也只用于登录那一刻）。
-- 没有任何 `mode=oidc` 映射时，`/jwks.json` 直接 404，discovery 里也不会出现 `jwks_uri`。
-- 两种模式共用同一套「B 端数据 → A 端形状」的运行时重组（`profile.fields`）。
+- **翻译**：端点、参数名、client 凭据、错误格式，全都按适配器定义转换。
+- **透传**：上游签发的令牌**一个字节不改**（不重签、不改 claim、不持久化）。
+- **适配**：上游不发令牌时（如爱发电），网关自己发一个不透明句柄，并把资料缓存在内存里。
+- **OIDC 封装**：下游要 OIDC 时才额外签一个 ES384 `id_token`，令牌仍是上游那份。
 
-## 两种适配形态（由映射自己定义）
+它**不**做：签发令牌、改令牌、存令牌、多副本共享状态、客户端注册表。
 
-| 上游情况 | `profile` 写法 | 网关行为 |
-| --- | --- | --- |
-| **发令牌、有 userinfo**（标准 OAuth2） | `"source": "userinfo"`（默认） | 令牌原样透传；`/userinfo` 代理上游 |
-| **不发令牌，profile 随换码返回**（如爱发电） | `"source": "token", "path": "data", "cacheTtlSeconds": 600` | 网关发一个**随机串**当 access_token，把 `path` 指向的对象放内存；`/userinfo` 原样吐出。不签名、不造 claim、不落盘 |
+---
 
-后者就是"适配器自己定义"的那部分：只补 OAuth2 的**形状**，不改**内容**。
-
-**数据面：只映射 `sub`，其余一律透传。**
-
-适配器（映射）负责把 B 端数据洗干净，并按 `profile.fields.sub` 映射出 `sub`；其它字段原样交给中间件：
-
-```json
-"fields": {"sub": "user_id"}
-```
-
-- `translate` 模式：`/userdata`（别名 `/userinfo`）返回 `{...B 端字段原样, "sub": "..."}`；
-- `oidc` 模式：同样的对象作为 id_token 的 claims，再补 `iss/aud/iat/exp/nonce`。
-
-`sub` **必须显式声明**，程序不做任何猜测：
-
-- 声明缺失（没写 `profile.fields.sub`）→ **拒绝启动**；
-- 运行时数据里找不到声明的字段 → **直接失败**（502），不回退到别的字段，也不原样透传。
-
-适配器清理数据面时一定拿着数据，所以字段名写清楚即可；写错就是配置错误，早失败比晚错好。
-
-```json
-"profile": {"source": "token", "path": "data", "cacheTtlSeconds": 600}
-```
-
-## 路由
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/{id}/authorize` | 302 到上游，参数已按映射翻译 |
-| GET | `/{id}/callback` | 上游回调；校验 state 后 302 回客户端 |
-| POST | `/token` | 转发 authorization_code 与 refresh_token，响应原样返回 |
-| GET | `/userinfo` | 用上游令牌代理上游 userinfo |
-| GET | `/{id}/.well-known/openid-configuration` | 端点是我们的，令牌是上游的（无 jwks_uri） |
-| GET | `/healthz` | 注册/启动状态 |
-
-`id` 约束 `^[a-z0-9][a-z0-9_-]{1,63}$`，同时是上游密钥的变量名后缀（`ADAPTER_SECRET_<ID>`）。
-
-## 环境变量
-
-| 变量 | 必填 | 说明 |
-| --- | --- | --- |
-| `ADAPTER_REDIRECT_PREFIXES` | ✅ | 唯一必填项：允许的回调 URI 前缀（逗号分隔） |
-| `ADAPTER_ISSUER` / `ADAPTER_ADDR` | | 公网地址与监听地址。issuer 不填时按**每请求**判定 scheme/host（见下） |
-| `ADAPTER_SCHEME` | | 显式声明 `http`/`https`，作为**最后的兜底**（见判定顺序）；非法值拒绝启动 |
-
-**回调地址怎么定**（`ADAPTER_ISSUER` 未设时，每个请求现算）：
-
-1. 浏览器到网关这一段能看见 TLS（`r.TLS`）→ 用它；
-2. 看不见（反代终结 TLS）→ 回退到反代传的 `X-Forwarded-Proto`；
-3. 还没有 → `ADAPTER_SCHEME`，再没有就默认 `https`（loopback 用 `http`）。
-
-`ADAPTER_ISSUER` 一旦显式设置就**直接钉死**，不再逐请求判定。
-| `ADAPTER_MAPPINGS` | | 仅本地覆盖/新增适配器；内置适配器随二进制发布 |
-| `ADAPTER_RATE_LIMIT` / `_BURST` | | 每 IP 的令牌桶（默认 50/s、突发 100），对 `/authorize`、`/token`、`/callback` 生效 |
-| `ADAPTER_TRUST_PROXY` | | 反代后设 `1`，限流按键改用 `X-Forwarded-For` 的**最后一段** |
-| `ADAPTER_MEMORY_BUDGET_MB` | | 内存预算，默认 **128**；超限只回收过期项，仍不够就返回 503（不驱逐在用会话） |
-| `ADAPTER_ROUTE_INDEX` | | refresh 令牌的「哈希 → 路由」索引（默认 `oauth2-adapter-routes.json`，0600；空串 = 只存内存） |
-
-**client_id / client_secret 不由中间件持有**：调用方（A 端）把自己在上游注册的那对凭据带上来，
-中间件原样转给上游。中间件只校验回调 URI 白名单、state、PKCE 和一次性 code。
-
-## 适配器随二进制发布
-
-`adapters/*.json` 编译进二进制（`go:embed`），部署时不需要写映射：
-
-- 内置：`afdian`（`profile.source=token`，sub 来自 `data.user_id`）；
-- 启用靠环境变量：`AFDIAN_CLIENT_ID` / `AFDIAN_CLIENT_SECRET` 填了即启动，没填就是"已注册未启动"；
-- 想加新适配器：往 `adapters/` 丢一个 JSON 重新编译，或用 `ADAPTER_MAPPINGS` 临时覆盖（同 id 覆盖内置）。
-
-## 映射示例（覆盖内置时用）
-
-```json
-{
-  "tr_1": {
-    "client":    {"id": "upstream-client-id"},
-    "authorize": {"url": "https://up.example.com/oauth/authorize", "scope": "profile"},
-    "token":     {"url": "https://up.example.com/oauth/token", "clientAuth": "body"},
-    "profile":   {"userInfo": {"url": "https://up.example.com/api/me"}}
-  }
-}
-```
-
-- `clientAuth`: `body`（默认）或 `basic`；
-- 参数名可改：`clientIdField` / `codeField` / `redirectUriField` / `refreshTokenField`；
-- `authorize.extra` 追加静态参数。
-
-## 接到 Logto
-
-用 `oauth2` 连接器（不是 `oidc`：网关不签 id_token）：
-
-```json
-{
-  "connectorId": "oauth2",
-  "config": {
-    "authorizationEndpoint": "https://gw.example.com/tr_1/authorize",
-    "tokenEndpoint": "https://gw.example.com/token",
-    "userInfoEndpoint": "https://gw.example.com/userinfo",
-    "clientId": "logto",
-    "clientSecret": "<ADAPTER_CLIENT_SECRET>",
-    "tokenEndpointResponseType": "json",
-    "scope": "profile",
-    "profileMap": {"id": "id", "name": "username", "avatar": "avatar"}
-  }
-}
-```
-
-`profileMap` 写在 Logto 侧 —— 身份语义由下游决定，网关不做字段映射。
-
-## 边界
-
-- **没有令牌的上游**走 `profile.source=token`：网关发的是内存里的不透明句柄（不是签名的 JWT），过期或重启即失效，用户需重登。
-- **路由表在内存**：透传的令牌只记「属于哪个映射」，重启后路由丢失（上游令牌本身仍有效）；不透明句柄重启即失效。
-- **内存预算 128 MiB + 自维护调度**：会话/code/路由/缓存共用一个字节预算；后台每 30 秒回收过期状态，用量超过 75% 就 Trim 到 50%；同时把 Go 的 `GOMEMLIMIT` 设到预算的 1.5 倍、`GOGC=50`。超预算仍会返回 503，不驱逐在用会话。
-- **刷新不轮换、不存储**：refresh_token 直接转给上游；网关只记住它属于哪个映射。
-- PKCE 只支持 `S256`；`plain` 拒绝。
-- 不做 `/revoke` / `/introspect` / `/logout`。
-
-## 刷新令牌（持久化令牌）
-
-- 换码时上游返回的 `refresh_token` **原样透传**给客户端；我们不签发、不修改。
-- 下游拿它来 `/token` 做 `grant_type=refresh_token`，网关原样转发给上游，响应也原样回传。
-- 网关只记「这个 refresh 属于哪个适配器」——**只存哈希**（`ADAPTER_ROUTE_INDEX`，0600 JSON），**不存令牌本身**。
-- 因此**重启后刷新仍然可用**；索引丢失（文件被删）才会退回 `invalid_grant`，用户重登一次。
-- 上游轮换 refresh token 时，新值会被重新索引；旧值到上游自然失效。
-
-## 安全边界（评审结论，已知取舍）
-
-网关**不做客户端认证**：client_id / client_secret 只是转发，真正的认证在上游。部署时必须满足：
-
-1. 网关与调用方同处一个信任域（内网 / 自建），不面向任意第三方；
-2. 上游强制校验 secret 与 redirect_uri（S1 已修：换码时用的是网关自己的 callback）；
-3. 前置限流（网关自带每 IP 令牌桶，默认 50/s；仍建议在反代层再按 client_id 限流）与失败监控。
-   **`ADAPTER_TRUST_PROXY=1` 的前提**：网关只在一个可信反代之后、且该反代写 `X-Forwarded-For`（推荐 `$remote_addr` 覆盖语义）；直接暴露公网时绝不能开，否则客户端可自行伪造。
-4. 回调白名单是全局的——多租户请拆多个实例，或接受跨租户投递的可能；
-5. PKCE 可选（强制它会挡住不带 PKCE 的客户端，例如 Logto 的 oauth2 连接器）。
-
-其它：/token 的错误体按上游原样转发；OIDC 封装的 exp 固定 5 分钟；issuer 未设时只告警。
-已内置：每 IP 限流、参数长度上限 2048、panic 恢复、`nosniff`/`no-referrer`/`DENY` 响应头、不跟随上游重定向（避免 307 重放凭据）。
-
-## 部署形态：单副本
-
-会话、code、路由表都在内存，签名密钥也在进程内生成——**按单副本设计**。
-多副本会各签各的、各记各的，需要粘性会话或共享存储；当前明确不做。
-
-## 验收
+## 30 秒跑起来
 
 ```bash
-go vet ./... && go test ./... -count=1 -race
+git clone https://github.com/WU-HINS/TO2.git && cd TO2
+cp .env.example .env
+sed -i 's#https://logto.example.com/callback/#http://127.0.0.1:3001/callback/#' .env
+docker compose up -d
+curl -s localhost:8080/healthz
 ```
 
-覆盖：凭据翻译、令牌逐字节转发、上游看到的 client_id/secret、refresh 转发、userinfo 代理、
-PKCE 三种分支、state 伪造、redirect 白名单、未知路由、discovery 无 jwks。
+看到 `{"ok":true,"providers":{...}}` 就成了。
+
+---
 
 ## 部署
 
-见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+### 方式一：Docker Compose（推荐）
+
+`.env.example` 里有全部变量和注释；最小可用只需要一条：
+
+```dotenv
+ADAPTER_REDIRECT_PREFIXES=https://logto.example.com/callback/
+```
+
+然后 `docker compose up -d`。compose 文件已经处理好只读根文件系统、`cap_drop: ALL`、192 MB 内存上限、自探针，以及 `./data` 挂给 refresh 路由索引。
+
+### 方式二：docker run
+
+```bash
+docker run -d --name to2 --restart unless-stopped \
+  -p 8080:8080 \
+  --read-only --tmpfs /tmp:size=16m \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --memory 192m \
+  -v "$PWD/data:/data" \
+  -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
+  -e ADAPTER_ISSUER="https://gw.example.com" \
+  -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
+  ghcr.io/wu-hins/to2:1.0.0
+```
+
+### 方式三：裸二进制 / systemd
+
+```bash
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.0.0" -o to2 .
+./to2            # 读环境变量；-version 打印版本，-health 做自检
+```
+
+systemd 单元示例见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+
+### 反代（nginx）
+
+网关默认按请求推导 scheme（浏览器 TLS → 反代头 → 配置），所以反代要传 `X-Forwarded-For` 和 `X-Forwarded-Proto`，并设 `ADAPTER_TRUST_PROXY=1`：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+---
+
+## 接到 Logto
+
+1. Logto 控制台 → **Connectors → Social → OAuth2**；
+2. Authorization endpoint：`https://gw.example.com/afdian/authorize`
+3. Token endpoint：`https://gw.example.com/token`
+4. Userinfo endpoint：`https://gw.example.com/userdata`
+5. Client ID / Secret：填**你在爱发电注册的那一对**（网关只转发，不校验）；
+6. 开启 token storage 才能拿到并刷新上游 refresh token；
+7. Profile map：`id → sub`、`name → name`、`avatar → picture`（其余字段透传）。
+
+> 需要 OIDC 连接器时，给适配器加 `"mode": "oidc"`，Logto 侧改用 OIDC connector 并填 `https://gw.example.com/{id}/.well-known/openid-configuration`。
+
+---
+
+## 配置
+
+### 必填
+
+| 变量 | 说明 |
+| --- | --- |
+| `ADAPTER_REDIRECT_PREFIXES` | 允许的回调 URI 前缀（逗号分隔）。不填拒绝启动。 |
+
+### 可选
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `ADAPTER_ISSUER` | 按请求推导 | 公网地址；设置后钉死，不再逐请求判定 |
+| `ADAPTER_SCHEME` | `https`（loopback 为 `http`） | 显式声明 scheme，非法值拒绝启动 |
+| `ADAPTER_ADDR` | `:8080` | 监听地址 |
+| `ADAPTER_TRUST_PROXY` | `0` | 反代后设 `1`，限流键取 `X-Forwarded-For` **最后一段** |
+| `ADAPTER_RATE_LIMIT` / `_BURST` | `50` / `100` | 每 IP 令牌桶（`/authorize`、`/token`、`/callback`、`/userinfo`） |
+| `ADAPTER_MEMORY_BUDGET_MB` | `128` | 内存预算；超限返回 503，不驱逐在用会话 |
+| `ADAPTER_MAINTENANCE_SECONDS` | `30` | 维护调度间隔 |
+| `ADAPTER_ROUTE_INDEX` | `oauth2-adapter-routes.json` | refresh 路由索引（只存哈希），空串=仅内存 |
+| `ADAPTER_MAPPINGS` | — | 本地覆盖/新增适配器（JSON），平时不用 |
+
+---
+
+## 端点
+
+| 路径 | 用途 |
+| --- | --- |
+| `GET /{id}/authorize` | 授权入口，校验回调白名单 / state / PKCE |
+| `GET /{id}/callback` | 上游回调，换取一次性 code 后跳回客户端 |
+| `POST /token` | `authorization_code` 与 `refresh_token`，令牌原样转发 |
+| `GET /userdata`（别名 `/userinfo`） | 返回资料；`sub` 由适配器映射，其余透传 |
+| `GET /{id}/.well-known/openid-configuration` | 仅 OIDC 模式有意义 |
+| `GET /jwks.json` | 仅存在 OIDC 映射时可用，否则 404 |
+| `GET /healthz` | 就绪与适配器状态 |
+
+---
+
+## 适配器
+
+内置 **afdian**：`adapters/afdian.json`，编译进二进制，不需要额外配置。
+
+新增一个 provider：往 `adapters/` 放一个 JSON，重新编译。字段含义见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+
+```json
+{
+  "my_provider": {
+    "authorize": {"url": "https://provider.example/oauth/authorize", "scope": "profile"},
+    "token":     {"url": "https://provider.example/oauth/token"},
+    "profile":   {"userInfo": {"url": "https://provider.example/api/me"},
+                  "fields": {"sub": "id"}}
+  }
+}
+```
+
+---
+
+## 安全边界（摘要）
+
+- 网关**不做客户端认证**：client_id/secret 原样转发，真正的认证在上游。
+- 因此部署前提：**同信任域**（内网/自建）、上游强制校验 secret、反代层限流与失败监控。
+- 回调白名单是全局的；多租户请拆实例。
+- PKCE 可选（强制会挡住不带 PKCE 的客户端）。
+- 完整评审与处置记录见 `docs/REVIEW-*.md`（四轮，已收敛）。
+
+---
+
+## 开发
+
+```bash
+go vet ./...
+go test -race -count=1 ./...     # 60 个测试
+make docker-check                # Dockerfile 结构自检
+```
+
+流水线：
+
+| 工作流 | 触发 | 产物 |
+| --- | --- | --- |
+| `ci.yml` | push(main) / PR | gofmt、vet、test -race、Dockerfile 检查、静态构建 |
+| `docker-ci.yml` | push(main) | `ghcr.io/wu-hins/to2-ci:ci` / `:ci-<sha7>`，amd64 + arm64 **原生**构建，保留 7 个版本 |
+| `release.yml` | tag `v*` | 四平台二进制 + `SHA256SUMS` + `ghcr.io/wu-hins/to2:vX.Y.Z` / `:vX.Y` / `:latest` + GitHub Release |
+
+---
+
+## 文档
+
+| 文件 | 内容 |
+| --- | --- |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | 部署细节、systemd、反代、监控 |
+| [docs/REVIEW-PROTOCOL.md](docs/REVIEW-PROTOCOL.md) | 协议符合性评审（23 条） |
+| [docs/REVIEW-SECURITY.md](docs/REVIEW-SECURITY.md) | 安全评审（15 条） |
+| [docs/REVIEW-SECURITY-2.md](docs/REVIEW-SECURITY-2.md) | 安全二轮（16 条） |
+| [docs/REVIEW-ROUND3.md](docs/REVIEW-ROUND3.md) | 对抗复核 |
+| [docs/REVIEW-ROUND4.md](docs/REVIEW-ROUND4.md) | 收敛确认 |
+| [env.example](env.example) | 环境变量清单 |

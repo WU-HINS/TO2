@@ -1,0 +1,33 @@
+# 最小编排：一个服务，只读根文件系统，内存封顶 192M。
+# 用法：
+#   cp .env.example .env && $EDITOR .env
+#   docker compose up -d
+services:
+  to2:
+    image: ghcr.io/wu-hins/to2:1.0.0
+    container_name: to2
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"
+
+    # 进程不写任何文件（除 /data），因此可以只读运行
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 192m
+
+    # distroless 没有 shell，探针由二进制自己提供
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/oauth2-adapter", "-health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+    # refresh 令牌的「哈希 → 路由」索引（只存哈希，不存令牌）
+    volumes:
+      - ./data:/data
