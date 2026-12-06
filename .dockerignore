@@ -1,0 +1,43 @@
+# 构建上下文白名单式收敛：只把 *.go / go.mod / go.sum 送进 build 阶段
+# （Dockerfile 与 .dockerignore 必须保留可读，不要在这里排除）
+
+# 版本控制
+.git
+.gitignore
+.gitattributes
+
+# 二进制 / 测试产物
+oauth2adapter
+oauth2-adapter
+*.test
+*.out
+coverage.*
+bin/
+dist/
+
+# 本地密钥与证书：绝不进镜像层
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+id_rsa*
+*.kdbx
+
+# 本地 state / 运行期数据
+state/
+*.state.json
+.state
+.local/
+tmp/
+*.log
+
+# 文档与编辑器噪音
+*.md
+docs/
+.vscode/
+.idea/
+.DS_Store
+
+oauth2-adapter-routes.json
+oauth2-adapter-keys.json

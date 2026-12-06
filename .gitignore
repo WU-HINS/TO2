@@ -1,0 +1,6 @@
+oauth2-adapter
+oauth2adapter
+*.test
+
+oauth2-adapter-routes.json
+oauth2-adapter-keys.json
