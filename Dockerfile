@@ -32,8 +32,6 @@
 # 有 docker 的机器上（需要 BuildKit 默认开启的 Docker 20+）：
 #   docker build -t oauth2-adapter:local .
 #   docker run --rm -p 8080:8080 --read-only --tmpfs /tmp \
-#     -e ADAPTER_CLIENT_ID=logto \
-#     -e ADAPTER_CLIENT_SECRET=$(openssl rand -hex 32) \
 #     -e ADAPTER_REDIRECT_PREFIXES=http://127.0.0.1:3001/callback/ \
 #     -e ADAPTER_ISSUER=http://127.0.0.1:8080 \
 #     oauth2-adapter:local
@@ -53,6 +51,7 @@ ENV CGO_ENABLED=0 \
 WORKDIR /src
 
 # 先拷 go.mod / go.sum（go.* 同时覆盖两者），命中层缓存
+COPY go.mod* ./
 COPY *.go ./
 COPY adapters ./adapters
 
@@ -82,6 +81,6 @@ EXPOSE 8080
 # 显式非 root（65532:65532），不依赖基础镜像的默认值
 USER 65532:65532
 
-# 配置全部来自环境变量：ADAPTER_CLIENT_ID / ADAPTER_CLIENT_SECRET /
-# ADAPTER_REDIRECT_PREFIXES 必填，其余可降级（见 env.example）
+# 配置几乎全部来自环境变量：唯一必填的是 ADAPTER_REDIRECT_PREFIXES
+# （client_id/secret 由调用方携带并转发），见 env.example
 ENTRYPOINT ["/usr/local/bin/oauth2-adapter"]
