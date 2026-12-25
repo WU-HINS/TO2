@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:1.3.0
+  ghcr.io/wu-hins/to2:1.3.1
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.3.0" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.3.1" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -137,8 +137,7 @@ location / {
 | `GET /` | HTML 总览：各适配器的连接参数、模式、上游 URI 与 TO2 对外 URI |
 | `GET /{id}/authorize` | 默认授权入口（adapter.mode） |
 | `GET /{id}/{profile}/authorize` | 混合模式入口（oauth2 / oidc / oidc-jwt） |
-| `GET /{id}/callback` | 默认回调 |
-| `GET /{id}/{profile}/callback` | 混合模式回调 |
+| `GET /{id}/callback` | 上游回调（所有 profile 共享；profile 取自 session；`/{id}/{profile}/callback` 仍作为别名接受） |
 | `POST /token` | `authorization_code` 与 `refresh_token`，令牌原样转发 |
 | `GET /userdata`（别名 `/userinfo`） | 返回资料；`sub` 由适配器映射，其余透传 |
 | `GET /{id}/.well-known/openid-configuration` | 仅 OIDC 模式有意义 |
@@ -181,9 +180,11 @@ location / {
 
 ```
 GET /{id}/{profile}/authorize
-GET /{id}/{profile}/callback
+GET /{id}/callback                                     # 共享回调；profile 存在 session
 GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有意义
 ```
+
+上游只需登记**一个**回调：`https://<gw>/{id}/callback`（profile 由 authorize 写入 connector session）。
 
 `POST /token`、`GET /jwks.json` 仍是共享端点（profile 存在一次性 code 里）；`GET /{id}/authorize` 保留为 adapter 默认入口。适配器用 `"profiles": ["oauth2","oidc","oidc-jwt"]` 开启，不写则只有默认入口。
 
@@ -211,7 +212,7 @@ GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有
 
 ```bash
 go vet ./...
-go test -race -count=1 ./...     # 74 个测试
+go test -race -count=1 ./...     # 75 个测试
 make docker-check                # Dockerfile 结构自检
 ```
 

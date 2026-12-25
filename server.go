@@ -136,14 +136,10 @@ func (s *Server) baseURL(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-func (s *Server) callbackURL(r *http.Request, routeID, profile string) string {
-	base := s.baseURL(r) + "/" + routeID
-
-	if profile != "" {
-		return base + "/" + profile + "/callback"
-	}
-
-	return base + "/callback"
+// callbackURL is shared by every mixed-mode profile: the profile is carried by
+// the connector session, so the upstream only ever needs one callback URI.
+func (s *Server) callbackURL(r *http.Request, routeID string) string {
+	return s.baseURL(r) + "/" + routeID + "/callback"
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -378,7 +374,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	target, err := mapping.AuthorizationURL(upstreamState, query.Get("nonce"), s.callbackURL(r, name, profile), query.Get("scope"), clientID, upstreamChallenge)
+	target, err := mapping.AuthorizationURL(upstreamState, query.Get("nonce"), s.callbackURL(r, name), query.Get("scope"), clientID, upstreamChallenge)
 	if err != nil {
 		writeOAuthError(w, http.StatusBadGateway, "server_error", err.Error())
 
@@ -419,7 +415,10 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if profile := r.PathValue("profile"); profile != session.Profile {
+	// The canonical callback is shared (/{id}/callback); the profile comes from
+	// the session. A profile-prefixed callback alias is still accepted, but it
+	// must agree with the session when present.
+	if profile := r.PathValue("profile"); profile != "" && profile != session.Profile {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "profile mismatch")
 
 		return
@@ -620,7 +619,7 @@ func (s *Server) forwardCodeGrant(w http.ResponseWriter, r *http.Request, client
 	form.Set(mapping.Token.CodeField, record.UpstreamCode)
 	// The upstream code was issued for the gateway callback; forwarding the
 	// client's redirect_uri here breaks strict providers (RFC 6749 §4.1.3).
-	form.Set(mapping.Token.RedirectURIField, s.callbackURL(r, record.RouteID, record.Profile))
+	form.Set(mapping.Token.RedirectURIField, s.callbackURL(r, record.RouteID))
 	if record.UpstreamCodeVerifier != "" {
 		form.Set("code_verifier", record.UpstreamCodeVerifier)
 	}

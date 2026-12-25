@@ -56,7 +56,7 @@ func profileCode(t *testing.T, e *env, profile string) string {
 	location, session := profileAuthorize(t, e, profile)
 
 	req, _ := http.NewRequest(http.MethodGet,
-		e.gateway.URL+"/"+e.route+"/"+profile+"/callback?code=good-code&state="+url.QueryEscape(location.Query().Get("state")), nil)
+		e.gateway.URL+"/"+e.route+"/callback?code=good-code&state="+url.QueryEscape(location.Query().Get("state")), nil)
 	req.AddCookie(session)
 
 	resp, err := noRedirect().Do(req)
@@ -234,6 +234,17 @@ func TestIndexPageShowsMixedProfiles(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("index page is missing %q", want)
+		}
+	}
+}
+
+func TestMixedAuthorizeUsesSharedCallback(t *testing.T) {
+	e := newEnv(t, mixedMapping)
+
+	for _, profile := range []string{"oauth2", "oidc", "oidc-jwt"} {
+		location, _ := profileAuthorize(t, e, profile)
+		if got := location.Query().Get("redirect_uri"); got != "https://gw.example.com/tr_1/callback" {
+			t.Fatalf("%s redirect_uri = %q, want the shared callback", profile, got)
 		}
 	}
 }

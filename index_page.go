@@ -195,7 +195,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			entry := indexProfile{
 				Name:      name,
 				Authorize: base + "/" + id + "/" + name + "/authorize",
-				Callback:  base + "/" + id + "/" + name + "/callback",
+				Callback:  base + "/" + id + "/callback",
 				Discovery: base + "/" + id + "/" + name + "/.well-known/openid-configuration",
 			}
 			switch name {
