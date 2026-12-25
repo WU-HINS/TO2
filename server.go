@@ -25,6 +25,8 @@ type authorizeSession struct {
 	// upstream authorization request (empty unless the adapter sets pkce=true).
 	UpstreamCodeVerifier string
 	UpstreamState        string
+	// Profile is the mixed-mode URI profile ("" = adapter default).
+	Profile string
 }
 
 type codeRecord struct {
@@ -37,10 +39,12 @@ type codeRecord struct {
 	// exchange so the gateway can present it to the upstream (RFC 7636).
 	UpstreamCodeVerifier string
 	Nonce                string
+	Profile              string
 }
 
 type routeRecord struct {
 	RouteID  string
+	Profile  string         // mixed-mode profile remembered for refresh; "" = adapter default
 	Document map[string]any // set for adapter-issued opaque handles (no upstream token)
 	Size     int            // approximate bytes, computed once when cached
 }
@@ -89,6 +93,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{id}/authorize", s.handleAuthorize)
 	mux.HandleFunc("GET /{id}/callback", s.handleCallback)
 	mux.HandleFunc("GET /{id}/.well-known/openid-configuration", s.handleDiscovery)
+	mux.HandleFunc("GET /{id}/{profile}/authorize", s.handleAuthorize)
+	mux.HandleFunc("GET /{id}/{profile}/callback", s.handleCallback)
+	mux.HandleFunc("GET /{id}/{profile}/.well-known/openid-configuration", s.handleDiscovery)
 
 	return withRecovery(limitedByIP(mux, s.limiter, s.cfg.TrustProxy))
 }
@@ -129,8 +136,14 @@ func (s *Server) baseURL(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-func (s *Server) callbackURL(r *http.Request, routeID string) string {
-	return s.baseURL(r) + "/" + routeID + "/callback"
+func (s *Server) callbackURL(r *http.Request, routeID, profile string) string {
+	base := s.baseURL(r) + "/" + routeID
+
+	if profile != "" {
+		return base + "/" + profile + "/callback"
+	}
+
+	return base + "/callback"
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -180,16 +193,31 @@ func countStarted(statuses []map[string]any) int {
 
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("id")
-	if _, ok := s.mappings[name]; !ok {
+	profile := r.PathValue("profile")
+
+	mapping, ok := s.mappings[name]
+	if !ok {
 		writeOAuthError(w, http.StatusNotFound, "invalid_request", "unknown provider")
+
+		return
+	}
+	if profile != "" && !mapping.HasProfile(profile) {
+		writeOAuthError(w, http.StatusNotFound, "invalid_request", "unknown profile")
 
 		return
 	}
 
 	base := s.baseURL(r) + "/" + name
+	issuer := base
+	authorizationEndpoint := base + "/authorize"
+	if profile != "" {
+		issuer = base + "/" + profile
+		authorizationEndpoint = base + "/" + profile + "/authorize"
+	}
+
 	document := map[string]any{
-		"issuer":                                base,
-		"authorization_endpoint":                base + "/authorize",
+		"issuer":                                issuer,
+		"authorization_endpoint":                authorizationEndpoint,
 		"token_endpoint":                        s.cfg.Issuer + "/token",
 		"userinfo_endpoint":                     s.cfg.Issuer + "/userinfo",
 		"response_types_supported":              []string{"code"},
@@ -198,7 +226,14 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_methods_supported":      []string{"S256"},
 	}
 
-	if s.mappings[name].Mode == "oidc" && s.signer != nil {
+	needsGatewayJWKS := false
+	if profile == "" {
+		needsGatewayJWKS = mapping.Mode == "oidc"
+	} else {
+		needsGatewayJWKS = profile == "oidc"
+	}
+
+	if needsGatewayJWKS && s.signer != nil {
 		document["jwks_uri"] = s.baseURL(r) + "/jwks.json"
 		document["id_token_signing_alg_values_supported"] = []string{s.signer.Algorithm()}
 		document["subject_types_supported"] = []string{"public"}
@@ -239,6 +274,13 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	if ready, reason := mapping.Ready(); !ready {
 		log.Printf("provider %q not started: %s", name, reason)
 		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "provider is registered but not started")
+
+		return
+	}
+
+	profile := r.PathValue("profile")
+	if profile != "" && !mapping.HasProfile(profile) {
+		writeOAuthError(w, http.StatusNotFound, "invalid_request", "unknown profile")
 
 		return
 	}
@@ -318,6 +360,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge:        challenge,
 		UpstreamCodeVerifier: upstreamVerifier,
 		UpstreamState:        upstreamState,
+		Profile:              profile,
 	}, 10*time.Minute); err != nil {
 		logCapacityOnce("session store full")
 		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "gateway is at capacity")
@@ -335,7 +378,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	target, err := mapping.AuthorizationURL(upstreamState, query.Get("nonce"), s.callbackURL(r, name), query.Get("scope"), clientID, upstreamChallenge)
+	target, err := mapping.AuthorizationURL(upstreamState, query.Get("nonce"), s.callbackURL(r, name, profile), query.Get("scope"), clientID, upstreamChallenge)
 	if err != nil {
 		writeOAuthError(w, http.StatusBadGateway, "server_error", err.Error())
 
@@ -373,6 +416,11 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	session, ok := raw.(*authorizeSession)
 	if !ok || session.RouteID != name {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "session does not match provider")
+
+		return
+	}
+	if profile := r.PathValue("profile"); profile != session.Profile {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "profile mismatch")
 
 		return
 	}
@@ -434,6 +482,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		CodeChallenge:        session.CodeChallenge,
 		UpstreamCodeVerifier: session.UpstreamCodeVerifier,
 		Nonce:                session.Nonce,
+		Profile:              session.Profile,
 	}
 
 	if err := s.store.Put("code:"+ourCode, record, 2*time.Minute); err != nil {
@@ -571,32 +620,33 @@ func (s *Server) forwardCodeGrant(w http.ResponseWriter, r *http.Request, client
 	form.Set(mapping.Token.CodeField, record.UpstreamCode)
 	// The upstream code was issued for the gateway callback; forwarding the
 	// client's redirect_uri here breaks strict providers (RFC 6749 §4.1.3).
-	form.Set(mapping.Token.RedirectURIField, s.callbackURL(r, record.RouteID))
+	form.Set(mapping.Token.RedirectURIField, s.callbackURL(r, record.RouteID, record.Profile))
 	if record.UpstreamCodeVerifier != "" {
 		form.Set("code_verifier", record.UpstreamCodeVerifier)
 	}
 
-	s.relayTokenResponse(w, r, mapping, form, clientID, clientSecret, record.Nonce)
+	s.relayTokenResponse(w, r, mapping, form, clientID, clientSecret, record.Nonce, record.Profile)
 }
 
 // routeForRefresh resolves which adapter issued a refresh token. The index is
 // in memory, so after a restart we fall back to the only adapter when exactly
 // one is started — otherwise a long-lived upstream refresh token would be
 // unusable until the user logs in again.
-func (s *Server) routeForRefresh(refresh string) (string, bool) {
+func (s *Server) routeForRefresh(refresh string) (string, string, bool) {
 	if raw, ok := s.store.Get("rt:" + refresh); ok {
 		if record, ok := raw.(*routeRecord); ok {
-			return record.RouteID, true
+			return record.RouteID, record.Profile, true
 		}
 	}
 
 	// Fall back to the persisted hash index: after a restart the in-memory route
-	// is gone, but the upstream token may still be valid for weeks.
+	// (and its mixed-mode profile) is gone, but the upstream token may still be
+	// valid for weeks. The adapter's default mode is used in that case.
 	if route, ok := s.index.Get(refresh); ok {
-		return route, true
+		return route, "", true
 	}
 
-	return "", false
+	return "", "", false
 }
 
 func (s *Server) forwardRefreshGrant(w http.ResponseWriter, r *http.Request, clientID, clientSecret string) {
@@ -607,7 +657,7 @@ func (s *Server) forwardRefreshGrant(w http.ResponseWriter, r *http.Request, cli
 		return
 	}
 
-	routeID, ok := s.routeForRefresh(refresh)
+	routeID, profile, ok := s.routeForRefresh(refresh)
 	if !ok {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "unknown refresh token")
 
@@ -629,10 +679,10 @@ func (s *Server) forwardRefreshGrant(w http.ResponseWriter, r *http.Request, cli
 		return
 	}
 
-	s.relay(w, r, mapping, routeID, samples, status, clientID, "", false)
+	s.relay(w, r, mapping, routeID, profile, samples, status, clientID, "", false)
 }
 
-func (s *Server) relayTokenResponse(w http.ResponseWriter, r *http.Request, mapping *Mapping, form url.Values, clientID, clientSecret, nonce string) {
+func (s *Server) relayTokenResponse(w http.ResponseWriter, r *http.Request, mapping *Mapping, form url.Values, clientID, clientSecret, nonce, profile string) {
 	document, status, err := mapping.Exchange(r.Context(), form, clientID, clientSecret)
 	if err != nil {
 		log.Printf("upstream token for %q failed: %v", mapping.ID, err)
@@ -641,7 +691,7 @@ func (s *Server) relayTokenResponse(w http.ResponseWriter, r *http.Request, mapp
 		return
 	}
 
-	s.relay(w, r, mapping, mapping.ID, document, status, clientID, nonce, true)
+	s.relay(w, r, mapping, mapping.ID, profile, document, status, clientID, nonce, true)
 }
 
 // relay is where the two modes diverge:
@@ -649,7 +699,7 @@ func (s *Server) relayTokenResponse(w http.ResponseWriter, r *http.Request, mapp
 //	translate - OAuth2 -> OAuth2: the upstream document is written untouched.
 //	oidc      - OAuth2 -> OIDC: the same tokens are kept, and a new id_token is
 //	            wrapped around them (this is encapsulation, not translation).
-func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping, routeID string, document map[string]any, status int, clientID, nonce string, allowAdaptation bool) {
+func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping, routeID, profile string, document map[string]any, status int, clientID, nonce string, allowAdaptation bool) {
 	if status >= 400 {
 		log.Printf("upstream error for %q: %s", routeID, truncateForLog(mapping.upstreamErrorText(document), 200))
 		writeJSON(w, status, document)
@@ -665,7 +715,7 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping,
 			expires = 600
 		}
 
-		if err := s.store.Put("at:"+token, &routeRecord{RouteID: routeID}, time.Duration(expires)*time.Second); err != nil {
+		if err := s.store.Put("at:"+token, &routeRecord{RouteID: routeID, Profile: profile}, time.Duration(expires)*time.Second); err != nil {
 			logCapacityOnce("route store full")
 			writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "gateway is at capacity")
 
@@ -674,7 +724,7 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping,
 
 		if refresh, ok := document["refresh_token"].(string); ok && refresh != "" {
 			// Separate namespace: a refresh token must never be usable as a bearer.
-			if err := s.store.Put("rt:"+refresh, &routeRecord{RouteID: routeID}, 30*24*time.Hour); err != nil {
+			if err := s.store.Put("rt:"+refresh, &routeRecord{RouteID: routeID, Profile: profile}, 30*24*time.Hour); err != nil {
 				logCapacityOnce("route store full")
 			}
 
@@ -724,8 +774,9 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping,
 		}
 	}
 
-	if mapping.Mode == "oidc" {
-		wrapped, err := s.wrapIDToken(r, mapping, routeID, clientID, document, nonce)
+	switch effectiveProfile(mapping, profile) {
+	case "oidc":
+		wrapped, err := s.wrapIDToken(r, mapping, routeID, profile, clientID, document, nonce)
 		if err != nil {
 			log.Printf("oidc wrapping for %q failed: %v", routeID, err)
 			writeOAuthError(w, http.StatusInternalServerError, "server_error", "cannot sign id_token")
@@ -741,33 +792,69 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping,
 			clone["id_token"] = wrapped
 			response = clone
 		}
+	case "oauth2":
+		// Pure OAuth2 downstream: never expose an id_token, even if upstream is OIDC.
+		if _, hasIDToken := response["id_token"]; hasIDToken {
+			clone := make(map[string]any, len(response))
+			for key, value := range response {
+				if key != "id_token" {
+					clone[key] = value
+				}
+			}
+			response = clone
+		}
+	case "oidc-jwt":
+		// Upstream signature passthrough: require an upstream id_token and leave it untouched.
+		if idToken, ok := response["id_token"].(string); !ok || idToken == "" {
+			log.Printf("oidc-jwt profile for %q: upstream returned no id_token", routeID)
+			writeOAuthError(w, http.StatusBadGateway, "temporarily_unavailable", "upstream returned no id_token for oidc-jwt profile")
+
+			return
+		}
 	}
 
 	writeJSON(w, status, response)
 }
 
+// effectiveProfile resolves a mixed-mode URI profile against the adapter default.
+// "" keeps the legacy behavior (adapter mode), which is left untouched.
+func effectiveProfile(mapping *Mapping, profile string) string {
+	if profile != "" {
+		return profile
+	}
+	if mapping.Mode == "oidc" {
+		return "oidc"
+	}
+
+	return ""
+}
+
 // wrapIDToken builds the OIDC envelope: same tokens, new signed id_token.
-func (s *Server) wrapIDToken(r *http.Request, mapping *Mapping, routeID, clientID string, document map[string]any, nonce string) (string, error) {
+func (s *Server) wrapIDToken(r *http.Request, mapping *Mapping, routeID, profile, clientID string, document map[string]any, nonce string) (string, error) {
 	if s.signer == nil {
 		return "", fmt.Errorf("no signing key configured")
 	}
 
-	profile := mapping.ProfileFromToken(document)
+	documentProfile := mapping.ProfileFromToken(document)
 	if mapping.Profile.Source != "token" {
 		if accessToken, ok := document["access_token"].(string); ok && accessToken != "" {
 			if fetched, status, err := mapping.UserInfo(r.Context(), accessToken); err == nil && status < 400 {
-				profile = fetched
+				documentProfile = fetched
 			}
 		}
 	}
 
-	claims, err := mapping.CleanData(profile)
+	claims, err := mapping.CleanData(documentProfile)
 	if err != nil {
 		return "", err
 	}
 
 	now := s.now()
-	claims["iss"] = s.baseURL(r) + "/" + routeID
+	issuer := s.baseURL(r) + "/" + routeID
+	if profile != "" {
+		issuer += "/" + profile
+	}
+	claims["iss"] = issuer
 	claims["aud"] = clientID
 	claims["iat"] = now.Unix()
 	claims["exp"] = now.Add(5 * time.Minute).Unix()

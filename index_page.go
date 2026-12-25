@@ -6,6 +6,16 @@ import (
 	"sort"
 )
 
+type indexProfile struct {
+	Name          string
+	Label         string
+	ConnectorType string
+	IDToken       string
+	Authorize     string
+	Callback      string
+	Discovery     string
+}
+
 type indexProvider struct {
 	ID                 string
 	Mode               string
@@ -27,6 +37,7 @@ type indexProvider struct {
 	GatewayUserInfo    string
 	GatewayUserInfoAlt string
 	GatewayJWKS        string
+	Profiles           []indexProfile
 }
 
 type indexPage struct {
@@ -78,7 +89,22 @@ var indexTemplate = template.Must(template.New("index").Parse(`<!doctype html>
 <section class="card">
   <h2>{{.ID}} <span class="badge {{.Mode}}">{{.ModeLabel}}</span></h2>
 
-  <h3>连接参数（Logto 侧）</h3>
+  {{if .Profiles}}
+  <h3>混合模式 · 按 URI 区分</h3>
+  <table>
+    <tr><th>profile</th><td><strong>Authorize / Callback</strong></td><th>下游连接器</th><th>id_token</th></tr>
+    {{range .Profiles}}
+    <tr>
+      <th><code>{{.Name}}</code><br><span class="muted">{{.Label}}</span></th>
+      <td><code>{{.Authorize}}</code><br><code>{{.Callback}}</code></td>
+      <td>{{.ConnectorType}}</td>
+      <td>{{.IDToken}}</td>
+    </tr>
+    {{end}}
+  </table>
+  {{end}}
+
+  <h3>连接参数（Logto 侧 · 默认入口）</h3>
   <table>
     <tr><th>连接器类型</th><td>{{.ConnectorType}}</td></tr>
     <tr><th>Authorization 端点</th><td><code>{{.GatewayAuthorize}}</code></td></tr>
@@ -163,6 +189,30 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		} else {
 			provider.ModeLabel = "translate（OAuth2→OAuth2，令牌透传）"
 			provider.ConnectorType = "OAuth2（Logto OAuth2 connector）"
+		}
+
+		for _, name := range m.Profiles {
+			entry := indexProfile{
+				Name:      name,
+				Authorize: base + "/" + id + "/" + name + "/authorize",
+				Callback:  base + "/" + id + "/" + name + "/callback",
+				Discovery: base + "/" + id + "/" + name + "/.well-known/openid-configuration",
+			}
+			switch name {
+			case "oauth2":
+				entry.Label = "下游 OAuth2，移除 id_token"
+				entry.ConnectorType = "OAuth2"
+				entry.IDToken = "移除（纯 OAuth2 响应）"
+			case "oidc":
+				entry.Label = "下游 OIDC，网关签发 id_token"
+				entry.ConnectorType = "OIDC"
+				entry.IDToken = "网关重签 / 代签（ES384，5min）"
+			case "oidc-jwt":
+				entry.Label = "下游 OIDC，上游签名透穿"
+				entry.ConnectorType = "OIDC"
+				entry.IDToken = "上游 id_token 原样（Logto jwksUri 填上游）"
+			}
+			provider.Profiles = append(provider.Profiles, entry)
 		}
 
 		page.Providers = append(page.Providers, provider)

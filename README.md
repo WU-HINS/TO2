@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:1.2.0
+  ghcr.io/wu-hins/to2:1.3.0
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.2.0" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.3.0" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -135,8 +135,10 @@ location / {
 | 路径 | 用途 |
 | --- | --- |
 | `GET /` | HTML 总览：各适配器的连接参数、模式、上游 URI 与 TO2 对外 URI |
-| `GET /{id}/authorize` | 授权入口，校验回调白名单 / state / PKCE |
-| `GET /{id}/callback` | 上游回调，换取一次性 code 后跳回客户端 |
+| `GET /{id}/authorize` | 默认授权入口（adapter.mode） |
+| `GET /{id}/{profile}/authorize` | 混合模式入口（oauth2 / oidc / oidc-jwt） |
+| `GET /{id}/callback` | 默认回调 |
+| `GET /{id}/{profile}/callback` | 混合模式回调 |
 | `POST /token` | `authorization_code` 与 `refresh_token`，令牌原样转发 |
 | `GET /userdata`（别名 `/userinfo`） | 返回资料；`sub` 由适配器映射，其余透传 |
 | `GET /{id}/.well-known/openid-configuration` | 仅 OIDC 模式有意义 |
@@ -148,7 +150,7 @@ location / {
 ## 适配器
 
 内置 **afdian**：`adapters/afdian.json`，编译进二进制，不需要额外配置。
-内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（`mode: oidc`，网关重签 id_token；授权端点强制 PKCE）。
+内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（默认 `mode: oidc`；已开启混合模式 `profiles: [oauth2, oidc, oidc-jwt]`，且授权端点强制 PKCE）。
 
 新增一个 provider：往 `adapters/` 放一个 JSON，重新编译。字段含义见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
@@ -165,11 +167,31 @@ location / {
 
 `authorize.pkce`（默认 `false`）：开启后网关在**发往上游**的授权请求里附加 `code_challenge` + `code_challenge_method=S256`，并在换码时回传对应的 `code_verifier`。用于强制 PKCE 的上游（如 DigitalPlat One）；与下游客户端自带的 PKCE 相互独立，可同时存在。
 
+### 混合模式（`profiles`）
+
+同一适配器可按 URI 暴露多个下游形态，互不影响：
+
+| profile | 下游连接器 | id_token |
+| --- | --- | --- |
+| `oauth2` | OAuth2 | **移除**（纯 OAuth2 响应，即使上游是 OIDC） |
+| `oidc` | OIDC | **网关签发**（上游 OAuth2 = 代签，上游 OIDC = 重签） |
+| `oidc-jwt` | OIDC | **上游 id_token 原样透穿**（Logto 的 `jwksUri` 填上游） |
+
+入口（`/{id}` 换成适配器 id，`profile` 为上面的值）：
+
+```
+GET /{id}/{profile}/authorize
+GET /{id}/{profile}/callback
+GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有意义
+```
+
+`POST /token`、`GET /jwks.json` 仍是共享端点（profile 存在一次性 code 里）；`GET /{id}/authorize` 保留为 adapter 默认入口。适配器用 `"profiles": ["oauth2","oidc","oidc-jwt"]` 开启，不写则只有默认入口。
+
 ---
 
 ## 首页
 
-`GET /` 返回 HTML 总览：每个适配器的连接参数（Logto 侧）、启用模式（`translate` / `oidc`）、上游 URI，以及 TO2 对该适配器开放的 URI。无需鉴权，便于部署核对；页面不含任何密钥（client_id/secret 仍由调用方携带）。
+`GET /` 返回 HTML 总览：每个适配器的连接参数（Logto 侧）、启用模式与混合模式 profile、上游 URI，以及 TO2 对该适配器开放的 URI。无需鉴权，便于部署核对；页面不含任何密钥（client_id/secret 仍由调用方携带）。
 
 > `ADAPTER_BUNDLED=0` 可只加载 `ADAPTER_MAPPINGS` 里的适配器，不加载内置 afdian / digitalplat。
 
@@ -189,7 +211,7 @@ location / {
 
 ```bash
 go vet ./...
-go test -race -count=1 ./...     # 67 个测试
+go test -race -count=1 ./...     # 74 个测试
 make docker-check                # Dockerfile 结构自检
 ```
 

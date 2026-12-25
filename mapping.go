@@ -22,6 +22,11 @@ type Mapping struct {
 	// Mode: translate = OAuth2 -> OAuth2 (tokens untouched);
 	//       oidc      = OAuth2 -> OIDC (new id_token + JWKS envelope).
 	Mode string `json:"mode"`
+	// Profiles adds mixed-mode URI endpoints under /{id}/{profile}/...:
+	//   oauth2    - downstream OAuth2, upstream id_token stripped
+	//   oidc      - downstream OIDC, gateway-signed id_token
+	//   oidc-jwt  - downstream OIDC, upstream id_token passed through untouched
+	Profiles []string `json:"profiles"`
 
 	http *http.Client
 }
@@ -81,6 +86,17 @@ type UserInfoSpec struct {
 
 func (m *Mapping) Name() string { return m.ID }
 
+// HasProfile reports whether the mixed-mode URI profile is enabled for this mapping.
+func (m *Mapping) HasProfile(profile string) bool {
+	for _, candidate := range m.Profiles {
+		if candidate == profile {
+			return true
+		}
+	}
+
+	return false
+}
+
 // Ready is always true: adapters ship with the binary and hold no credentials.
 func (m *Mapping) Ready() (bool, string) { return true, "" }
 
@@ -119,6 +135,16 @@ func (m *Mapping) Validate() error {
 	}
 	if m.Mode == "oidc" && m.Profile.Source == "token" && m.Profile.Path == "" {
 		return fmt.Errorf("mode=oidc with profile.source=token needs profile.path: otherwise the whole token document becomes id_token claims")
+	}
+	for _, profile := range m.Profiles {
+		switch profile {
+		case "oauth2", "oidc", "oidc-jwt":
+		default:
+			return fmt.Errorf("profiles: unsupported profile %q (want oauth2, oidc or oidc-jwt)", profile)
+		}
+	}
+	if m.HasProfile("oidc") && m.Profile.Source == "token" && m.Profile.Path == "" {
+		return fmt.Errorf("profiles=oidc with profile.source=token needs profile.path: otherwise the whole token document becomes id_token claims")
 	}
 
 	return nil

@@ -109,6 +109,11 @@ func TestBundledDigitalPlatAdapter(t *testing.T) {
 	if adapter.Mode != "oidc" {
 		t.Fatalf("digitalplat adapter mode = %q, want oidc", adapter.Mode)
 	}
+	for _, profile := range []string{"oauth2", "oidc", "oidc-jwt"} {
+		if !adapter.HasProfile(profile) {
+			t.Fatalf("digitalplat adapter is missing profile %q", profile)
+		}
+	}
 	if adapter.Authorize.URL != "https://dashboard.digitalplat.org/oidc/authorize" {
 		t.Fatalf("authorize url = %q", adapter.Authorize.URL)
 	}
