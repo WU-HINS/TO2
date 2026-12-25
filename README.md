@@ -146,6 +146,7 @@ location / {
 ## 适配器
 
 内置 **afdian**：`adapters/afdian.json`，编译进二进制，不需要额外配置。
+内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（OIDC，授权端点强制 PKCE）。
 
 新增一个 provider：往 `adapters/` 放一个 JSON，重新编译。字段含义见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
@@ -160,6 +161,8 @@ location / {
 }
 ```
 
+`authorize.pkce`（默认 `false`）：开启后网关在**发往上游**的授权请求里附加 `code_challenge` + `code_challenge_method=S256`，并在换码时回传对应的 `code_verifier`。用于强制 PKCE 的上游（如 DigitalPlat One）；与下游客户端自带的 PKCE 相互独立，可同时存在。
+
 ---
 
 ## 安全边界（摘要）
@@ -167,7 +170,7 @@ location / {
 - 网关**不做客户端认证**：client_id/secret 原样转发，真正的认证在上游。
 - 因此部署前提：**同信任域**（内网/自建）、上游强制校验 secret、反代层限流与失败监控。
 - 回调白名单是全局的；多租户请拆实例。
-- PKCE 可选（强制会挡住不带 PKCE 的客户端）。
+- 下游 PKCE 可选（强制会挡住不带 PKCE 的客户端）；上游 PKCE 由适配器的 `authorize.pkce` 逐提供方开启。
 - 完整评审与处置记录见 `docs/REVIEW-*.md`（四轮，已收敛）。
 
 ---
@@ -176,7 +179,7 @@ location / {
 
 ```bash
 go vet ./...
-go test -race -count=1 ./...     # 60 个测试
+go test -race -count=1 ./...     # 64 个测试
 make docker-check                # Dockerfile 结构自检
 ```
 

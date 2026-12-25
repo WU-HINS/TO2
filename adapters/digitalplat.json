@@ -1,0 +1,15 @@
+{
+  "digitalplat": {
+    "authorize": {
+      "url": "https://dashboard.digitalplat.org/oidc/authorize",
+      "scope": "openid profile email",
+      "pkce": true
+    },
+    "token": {"url": "https://dashboard.digitalplat.org/oidc/token", "clientAuth": "body"},
+    "profile": {
+      "source": "userinfo",
+      "userInfo": {"url": "https://dashboard.digitalplat.org/oidc/userinfo"},
+      "fields": {"sub": "sub"}
+    }
+  }
+}

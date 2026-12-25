@@ -21,7 +21,10 @@ type authorizeSession struct {
 	ClientState    string
 	Nonce          string
 	CodeChallenge  string
-	UpstreamState  string
+	// UpstreamCodeVerifier is the PKCE verifier this gateway appended to the
+	// upstream authorization request (empty unless the adapter sets pkce=true).
+	UpstreamCodeVerifier string
+	UpstreamState        string
 }
 
 type codeRecord struct {
@@ -30,7 +33,10 @@ type codeRecord struct {
 	ClientID      string
 	RedirectURI   string
 	CodeChallenge string
-	Nonce         string
+	// UpstreamCodeVerifier travels from the authorize session to the token
+	// exchange so the gateway can present it to the upstream (RFC 7636).
+	UpstreamCodeVerifier string
+	Nonce                string
 }
 
 type routeRecord struct {
@@ -271,6 +277,23 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Upstream-facing PKCE: some providers require the *client* (this gateway)
+	// to send code_challenge. It is per-request and independent of any PKCE
+	// the downstream client may have sent.
+	var upstreamVerifier, upstreamChallenge string
+
+	if mapping.Authorize.PKCE {
+		verifier, err := generateCodeVerifier()
+		if err != nil {
+			writeOAuthError(w, http.StatusInternalServerError, "server_error", "cannot generate PKCE verifier")
+
+			return
+		}
+
+		upstreamVerifier = verifier
+		upstreamChallenge = pkceS256(verifier)
+	}
+
 	upstreamState, err := randomID(24)
 	if err != nil {
 		writeOAuthError(w, http.StatusInternalServerError, "server_error", "cannot generate state")
@@ -286,13 +309,14 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.store.Put("sess:"+sessionID, &authorizeSession{
-		RouteID:        name,
-		ClientID:       clientID,
-		ClientRedirect: redirectURI,
-		ClientState:    query.Get("state"),
-		Nonce:          query.Get("nonce"),
-		CodeChallenge:  challenge,
-		UpstreamState:  upstreamState,
+		RouteID:              name,
+		ClientID:             clientID,
+		ClientRedirect:       redirectURI,
+		ClientState:          query.Get("state"),
+		Nonce:                query.Get("nonce"),
+		CodeChallenge:        challenge,
+		UpstreamCodeVerifier: upstreamVerifier,
+		UpstreamState:        upstreamState,
 	}, 10*time.Minute); err != nil {
 		logCapacityOnce("session store full")
 		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "gateway is at capacity")
@@ -310,7 +334,7 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 
-	target, err := mapping.AuthorizationURL(upstreamState, query.Get("nonce"), s.callbackURL(r, name), query.Get("scope"), clientID)
+	target, err := mapping.AuthorizationURL(upstreamState, query.Get("nonce"), s.callbackURL(r, name), query.Get("scope"), clientID, upstreamChallenge)
 	if err != nil {
 		writeOAuthError(w, http.StatusBadGateway, "server_error", err.Error())
 
@@ -402,12 +426,13 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	record := &codeRecord{
-		RouteID:       name,
-		UpstreamCode:  code,
-		ClientID:      session.ClientID,
-		RedirectURI:   session.ClientRedirect,
-		CodeChallenge: session.CodeChallenge,
-		Nonce:         session.Nonce,
+		RouteID:              name,
+		UpstreamCode:         code,
+		ClientID:             session.ClientID,
+		RedirectURI:          session.ClientRedirect,
+		CodeChallenge:        session.CodeChallenge,
+		UpstreamCodeVerifier: session.UpstreamCodeVerifier,
+		Nonce:                session.Nonce,
 	}
 
 	if err := s.store.Put("code:"+ourCode, record, 2*time.Minute); err != nil {
@@ -546,6 +571,9 @@ func (s *Server) forwardCodeGrant(w http.ResponseWriter, r *http.Request, client
 	// The upstream code was issued for the gateway callback; forwarding the
 	// client's redirect_uri here breaks strict providers (RFC 6749 §4.1.3).
 	form.Set(mapping.Token.RedirectURIField, s.callbackURL(r, record.RouteID))
+	if record.UpstreamCodeVerifier != "" {
+		form.Set("code_verifier", record.UpstreamCodeVerifier)
+	}
 
 	s.relayTokenResponse(w, r, mapping, form, clientID, clientSecret, record.Nonce)
 }

@@ -33,6 +33,11 @@ type AuthorizeSpec struct {
 	ClientIDField    string            `json:"clientIdField"`
 	RedirectURIField string            `json:"redirectUriField"`
 	Extra            map[string]string `json:"extra"`
+	// PKCE initiates RFC 7636 S256 PKCE toward the upstream authorization
+	// server. Some providers (e.g. DigitalPlat One) reject an authorization
+	// request that carries no code_challenge. Off by default so existing
+	// adapters keep their exact wire behavior.
+	PKCE bool `json:"pkce"`
 }
 
 type TokenSpec struct {
@@ -174,7 +179,7 @@ func (m *Mapping) withDefaults() {
 	}
 }
 
-func (m *Mapping) AuthorizationURL(state, _ string, redirectURI, scope, clientID string) (string, error) {
+func (m *Mapping) AuthorizationURL(state, _ string, redirectURI, scope, clientID, codeChallenge string) (string, error) {
 	target, err := url.Parse(m.Authorize.URL)
 	if err != nil {
 		return "", fmt.Errorf("authorize.url: %w", err)
@@ -192,6 +197,13 @@ func (m *Mapping) AuthorizationURL(state, _ string, redirectURI, scope, clientID
 	}
 	if effectiveScope != "" {
 		query.Set("scope", effectiveScope)
+	}
+	if m.Authorize.PKCE {
+		if codeChallenge == "" {
+			return "", fmt.Errorf("authorize.pkce is enabled but no code challenge was generated")
+		}
+		query.Set("code_challenge", codeChallenge)
+		query.Set("code_challenge_method", "S256")
 	}
 	for key, value := range m.Authorize.Extra {
 		query.Set(key, value)
