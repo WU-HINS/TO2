@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:1.0.0
+  ghcr.io/wu-hins/to2:1.1.0
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.0.0" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.1.0" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
