@@ -28,11 +28,11 @@ func TestIndexPageListsAdapters(t *testing.T) {
 
 	for _, want := range []string{
 		"tr_1",
-		"https://gw.example.com/tr_1/authorize",
+		"https://gw.example.com/tr_1/oauth2/authorize",
 		"https://gw.example.com/tr_1/callback",
 		"https://gw.example.com/token",
 		"https://gw.example.com/userdata",
-		"translate",
+		"OAuth2",
 		e.upstream.URL + "/auth",
 	} {
 		if !strings.Contains(body, want) {
