@@ -106,6 +106,9 @@ func TestBundledDigitalPlatAdapter(t *testing.T) {
 	if !adapter.Authorize.PKCE {
 		t.Fatal("digitalplat adapter must enable upstream PKCE")
 	}
+	if adapter.Mode != "oidc" {
+		t.Fatalf("digitalplat adapter mode = %q, want oidc", adapter.Mode)
+	}
 	if adapter.Authorize.URL != "https://dashboard.digitalplat.org/oidc/authorize" {
 		t.Fatalf("authorize url = %q", adapter.Authorize.URL)
 	}
@@ -117,5 +120,23 @@ func TestBundledDigitalPlatAdapter(t *testing.T) {
 	}
 	if adapter.Profile.Fields.Subject != "sub" {
 		t.Fatalf("sub mapping = %q", adapter.Profile.Fields.Subject)
+	}
+}
+
+func TestBundledAdaptersCanBeDisabled(t *testing.T) {
+	t.Setenv("ADAPTER_ISSUER", "https://gw.example.com")
+	t.Setenv("ADAPTER_REDIRECT_PREFIXES", "https://client.example.com/callback/")
+	t.Setenv("ADAPTER_BUNDLED", "0")
+	t.Setenv("ADAPTER_MAPPINGS", `{"tr_1":{"authorize":{"url":"https://up.example/auth"},"token":{"url":"https://up.example/token"},"profile":{"userInfo":{"url":"https://up.example/ui"},"fields":{"sub":"sub"}}}}`)
+
+	cfg, err := LoadConfigFromEnv()
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	if _, ok := cfg.Mappings["digitalplat"]; ok {
+		t.Fatal("ADAPTER_BUNDLED=0 must not load the embedded digitalplat adapter")
+	}
+	if _, ok := cfg.Mappings["tr_1"]; !ok {
+		t.Fatal("ADAPTER_MAPPINGS adapter must still load")
 	}
 }

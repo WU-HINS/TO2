@@ -4,7 +4,7 @@
 #   docker compose up -d
 services:
   to2:
-    image: ghcr.io/wu-hins/to2:1.1.0
+    image: ghcr.io/wu-hins/to2:1.2.0
     container_name: to2
     restart: unless-stopped
     env_file: .env

@@ -194,6 +194,7 @@ func rvLoadConfig(t *testing.T, prefixes, mappings string) (*Config, error) {
 	t.Setenv("ADAPTER_ISSUER", "https://gw.example.com")
 	t.Setenv("ADAPTER_REDIRECT_PREFIXES", prefixes)
 	t.Setenv("ADAPTER_MAPPINGS", mappings)
+	t.Setenv("ADAPTER_BUNDLED", "0")
 
 	return LoadConfigFromEnv()
 }

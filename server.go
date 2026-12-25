@@ -80,6 +80,7 @@ func NewServer(cfg *Config, signer *signer) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /jwks.json", s.handleJWKS)
 	mux.HandleFunc("POST /token", s.handleToken)

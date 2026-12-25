@@ -88,25 +88,29 @@ func LoadConfigFromEnv() (*Config, error) {
 func loadMappings() (map[string]*Mapping, error) {
 	mappings := map[string]*Mapping{}
 
-	entries, err := embeddedAdapters.ReadDir("adapters")
-	if err != nil {
-		return nil, fmt.Errorf("embedded adapters: %w", err)
-	}
-
-	for _, entry := range entries {
-		raw, err := embeddedAdapters.ReadFile("adapters/" + entry.Name())
+	// ADAPTER_BUNDLED=0 disables the embedded adapters (useful when only ADAPTER_MAPPINGS should be served).
+	if os.Getenv("ADAPTER_BUNDLED") != "0" {
+		entries, err := embeddedAdapters.ReadDir("adapters")
 		if err != nil {
-			return nil, fmt.Errorf("embedded adapter %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("embedded adapters: %w", err)
 		}
 
-		var bundled map[string]*Mapping
-		if err := json.Unmarshal([]byte(expandEnv(string(raw))), &bundled); err != nil {
-			return nil, fmt.Errorf("embedded adapter %s: %w", entry.Name(), err)
+		for _, entry := range entries {
+			raw, err := embeddedAdapters.ReadFile("adapters/" + entry.Name())
+			if err != nil {
+				return nil, fmt.Errorf("embedded adapter %s: %w", entry.Name(), err)
+			}
+
+			var bundled map[string]*Mapping
+			if err := json.Unmarshal([]byte(expandEnv(string(raw))), &bundled); err != nil {
+				return nil, fmt.Errorf("embedded adapter %s: %w", entry.Name(), err)
+			}
+
+			for id, mapping := range bundled {
+				mappings[id] = mapping
+			}
 		}
 
-		for id, mapping := range bundled {
-			mappings[id] = mapping
-		}
 	}
 
 	// Optional local override / extra adapter; same id replaces the bundled one.

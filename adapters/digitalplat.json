@@ -1,5 +1,6 @@
 {
   "digitalplat": {
+    "mode": "oidc",
     "authorize": {
       "url": "https://dashboard.digitalplat.org/oidc/authorize",
       "scope": "openid profile email",

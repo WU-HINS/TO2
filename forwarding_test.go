@@ -101,6 +101,7 @@ func newEnv(t testing.TB, mappingTemplate string) *env {
 	t.Setenv("ADAPTER_ISSUER", "https://gw.example.com")
 	t.Setenv("ADAPTER_REDIRECT_PREFIXES", "https://client.example.com/callback/")
 	t.Setenv("ADAPTER_MAPPINGS", mappings)
+	t.Setenv("ADAPTER_BUNDLED", "0")
 
 	cfg, err := LoadConfigFromEnv()
 	if err != nil {
@@ -134,6 +135,7 @@ func loadEnv(t *testing.T, mapping, _ string) (*Config, error) {
 	t.Setenv("ADAPTER_ISSUER", "https://gw.example.com")
 	t.Setenv("ADAPTER_REDIRECT_PREFIXES", "https://client.example.com/callback/")
 	t.Setenv("ADAPTER_MAPPINGS", mapping)
+	t.Setenv("ADAPTER_BUNDLED", "0")
 	t.Setenv("ADAPTER_ROUTE_INDEX", filepath.Join(t.TempDir(), "routes.json"))
 
 	return LoadConfigFromEnv()

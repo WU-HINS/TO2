@@ -141,6 +141,7 @@ func hdNewEnv(t *testing.T, options hdOptions) *hdEnv {
 	t.Setenv("ADAPTER_ISSUER", "https://gw.example.com")
 	t.Setenv("ADAPTER_REDIRECT_PREFIXES", "https://client.example.com/callback/")
 	t.Setenv("ADAPTER_MAPPINGS", string(mappings))
+	t.Setenv("ADAPTER_BUNDLED", "0")
 	t.Setenv("ADAPTER_RATE_LIMIT", options.Rate)
 	t.Setenv("ADAPTER_RATE_BURST", options.Burst)
 

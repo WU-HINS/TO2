@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:1.1.0
+  ghcr.io/wu-hins/to2:1.2.0
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.1.0" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.2.0" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -126,6 +126,7 @@ location / {
 | `ADAPTER_MAINTENANCE_SECONDS` | `30` | 维护调度间隔 |
 | `ADAPTER_ROUTE_INDEX` | `oauth2-adapter-routes.json` | refresh 路由索引（只存哈希），空串=仅内存 |
 | `ADAPTER_MAPPINGS` | — | 本地覆盖/新增适配器（JSON），平时不用 |
+| `ADAPTER_BUNDLED` | `1` | `0` = 不加载内置适配器，只加载 `ADAPTER_MAPPINGS` |
 
 ---
 
@@ -133,6 +134,7 @@ location / {
 
 | 路径 | 用途 |
 | --- | --- |
+| `GET /` | HTML 总览：各适配器的连接参数、模式、上游 URI 与 TO2 对外 URI |
 | `GET /{id}/authorize` | 授权入口，校验回调白名单 / state / PKCE |
 | `GET /{id}/callback` | 上游回调，换取一次性 code 后跳回客户端 |
 | `POST /token` | `authorization_code` 与 `refresh_token`，令牌原样转发 |
@@ -146,7 +148,7 @@ location / {
 ## 适配器
 
 内置 **afdian**：`adapters/afdian.json`，编译进二进制，不需要额外配置。
-内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（OIDC，授权端点强制 PKCE）。
+内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（`mode: oidc`，网关重签 id_token；授权端点强制 PKCE）。
 
 新增一个 provider：往 `adapters/` 放一个 JSON，重新编译。字段含义见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
@@ -165,6 +167,14 @@ location / {
 
 ---
 
+## 首页
+
+`GET /` 返回 HTML 总览：每个适配器的连接参数（Logto 侧）、启用模式（`translate` / `oidc`）、上游 URI，以及 TO2 对该适配器开放的 URI。无需鉴权，便于部署核对；页面不含任何密钥（client_id/secret 仍由调用方携带）。
+
+> `ADAPTER_BUNDLED=0` 可只加载 `ADAPTER_MAPPINGS` 里的适配器，不加载内置 afdian / digitalplat。
+
+---
+
 ## 安全边界（摘要）
 
 - 网关**不做客户端认证**：client_id/secret 原样转发，真正的认证在上游。
@@ -179,7 +189,7 @@ location / {
 
 ```bash
 go vet ./...
-go test -race -count=1 ./...     # 64 个测试
+go test -race -count=1 ./...     # 67 个测试
 make docker-check                # Dockerfile 结构自检
 ```
 
