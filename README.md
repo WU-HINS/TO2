@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:1.3.1
+  ghcr.io/wu-hins/to2:2.0.0
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=1.3.1" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.0.0" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -101,7 +101,7 @@ location / {
 6. 开启 token storage 才能拿到并刷新上游 refresh token；
 7. Profile map：`id → sub`、`name → name`、`avatar → picture`（其余字段透传）。
 
-> 需要 OIDC 连接器时，给适配器加 `"mode": "oidc"`，Logto 侧改用 OIDC connector 并填 `https://gw.example.com/{id}/.well-known/openid-configuration`。
+> 需要 OIDC 连接器时，给适配器配 `profiles` 并让 Logto 指向对应 profile 的 `https://gw.example.com/{id}/{profile}/.well-known/openid-configuration`。
 
 ---
 
@@ -135,7 +135,7 @@ location / {
 | 路径 | 用途 |
 | --- | --- |
 | `GET /` | HTML 总览：各适配器的连接参数、模式、上游 URI 与 TO2 对外 URI |
-| `GET /{id}/authorize` | 默认授权入口（adapter.mode） |
+| `GET /{id}/authorize` | 默认授权入口（等于第一个 profile） |
 | `GET /{id}/{profile}/authorize` | 混合模式入口（oauth2 / oidc / oidc-jwt） |
 | `GET /{id}/callback` | 上游回调（所有 profile 共享；profile 取自 session；`/{id}/{profile}/callback` 仍作为别名接受） |
 | `POST /token` | `authorization_code` 与 `refresh_token`，令牌原样转发 |
@@ -149,7 +149,7 @@ location / {
 ## 适配器
 
 内置 **afdian**：`adapters/afdian.json`，编译进二进制，不需要额外配置。
-内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（默认 `mode: oidc`；已开启混合模式 `profiles: [oauth2, oidc, oidc-jwt]`，且授权端点强制 PKCE）。
+内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（`profiles: [oauth2, oidc, oidc-jwt]`，`upstreamOidc` 指向其 issuer/JWKS；授权端点强制 PKCE）。
 
 新增一个 provider：往 `adapters/` 放一个 JSON，重新编译。字段含义见 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
@@ -159,9 +159,14 @@ location / {
     "authorize": {"url": "https://provider.example/oauth/authorize", "scope": "profile"},
     "token":     {"url": "https://provider.example/oauth/token"},
     "profile":   {"userInfo": {"url": "https://provider.example/api/me"},
-                  "fields": {"sub": "id"}}
+                  "fields": {"sub": "id"}},
+    "profiles":  ["oauth2", "oidc"],
+    "upstreamOidc": {"issuer": "https://provider.example", "jwksUri": "https://provider.example/.well-known/jwks.json", "algorithms": ["RS256"]}
   }
 }
+```
+
+> 旧版的 `mode` 字段已移除，`profiles` 是唯一的形态开关；不写时默认 `["oauth2"]`。`upstreamOidc` 仅在启用 `oidc-jwt` 时必填（用于 discovery 的 `jwks_uri` / `issuer`）。
 ```
 
 `authorize.pkce`（默认 `false`）：开启后网关在**发往上游**的授权请求里附加 `code_challenge` + `code_challenge_method=S256`，并在换码时回传对应的 `code_verifier`。用于强制 PKCE 的上游（如 DigitalPlat One）；与下游客户端自带的 PKCE 相互独立，可同时存在。
@@ -186,7 +191,9 @@ GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有
 
 上游只需登记**一个**回调：`https://<gw>/{id}/callback`（profile 由 authorize 写入 connector session）。
 
-`POST /token`、`GET /jwks.json` 仍是共享端点（profile 存在一次性 code 里）；`GET /{id}/authorize` 保留为 adapter 默认入口。适配器用 `"profiles": ["oauth2","oidc","oidc-jwt"]` 开启，不写则只有默认入口。
+`POST /token`、`GET /jwks.json` 仍是共享端点（profile 存在一次性 code 里，refresh 的路由索引也会持久化 profile）。`GET /{id}/authorize` 等于第一个 profile 的快捷入口。
+
+`oidc-jwt` 的 discovery 会写出 **上游自己的** `issuer` 与 `jwks_uri`（来自 `upstreamOidc`），因为 id_token 保留上游签名；`oidc` 的 discovery 写网关的 `/jwks.json`。
 
 ---
 

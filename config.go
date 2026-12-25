@@ -238,7 +238,7 @@ func splitList(value string) []string {
 
 func (c *Config) HasOIDC() bool {
 	for _, mapping := range c.Mappings {
-		if mapping.Mode == "oidc" || mapping.HasProfile("oidc") {
+		if mapping.HasProfile("oidc") {
 			return true
 		}
 	}
@@ -250,7 +250,7 @@ func (c *Config) OIDCMappings() string {
 	var ids []string
 
 	for id, mapping := range c.Mappings {
-		if mapping.Mode == "oidc" || mapping.HasProfile("oidc") {
+		if mapping.HasProfile("oidc") {
 			ids = append(ids, id)
 		}
 	}

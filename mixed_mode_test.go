@@ -15,7 +15,8 @@ const mixedMapping = `{
     "authorize": {"url": "#UP#/auth", "scope": "profile"},
     "token": {"url": "#UP#/token"},
     "profile": {"userInfo": {"url": "#UP#/userinfo"}, "fields": {"sub": "id"}},
-    "profiles": ["oauth2", "oidc", "oidc-jwt"]
+    "profiles": ["oauth2", "oidc", "oidc-jwt"],
+    "upstreamOidc": {"issuer": "https://up.example.com", "jwksUri": "https://up.example.com/jwks", "algorithms": ["RS256"]}
   }
 }`
 
@@ -189,14 +190,20 @@ func TestMixedProfileDiscovery(t *testing.T) {
 		t.Fatalf("oidc jwks_uri = %v", oidcDoc["jwks_uri"])
 	}
 
-	for _, profile := range []string{"oauth2", "oidc-jwt"} {
-		doc := get(profile)
-		if _, has := doc["jwks_uri"]; has {
-			t.Fatalf("%s discovery must not advertise the gateway jwks_uri", profile)
-		}
-		if !strings.HasSuffix(doc["authorization_endpoint"].(string), "/"+profile+"/authorize") {
-			t.Fatalf("%s authorization_endpoint = %v", profile, doc["authorization_endpoint"])
-		}
+	oauth2Doc := get("oauth2")
+	if _, has := oauth2Doc["jwks_uri"]; has {
+		t.Fatalf("oauth2 discovery must not advertise jwks_uri")
+	}
+
+	jwtDoc := get("oidc-jwt")
+	if jwtDoc["jwks_uri"] != "https://up.example.com/jwks" {
+		t.Fatalf("oidc-jwt jwks_uri = %v", jwtDoc["jwks_uri"])
+	}
+	if jwtDoc["issuer"] != "https://up.example.com" {
+		t.Fatalf("oidc-jwt issuer = %v", jwtDoc["issuer"])
+	}
+	if !strings.HasSuffix(jwtDoc["authorization_endpoint"].(string), "/oidc-jwt/authorize") {
+		t.Fatalf("oidc-jwt authorization_endpoint = %v", jwtDoc["authorization_endpoint"])
 	}
 }
 
@@ -205,7 +212,8 @@ func TestMixedOIDCJWTRequiresUpstreamIDToken(t *testing.T) {
 		"authorize":{"url":"#UP#/auth"},
 		"token":{"url":"#UP#/afdian/token"},
 		"profile":{"source":"token","path":"data","fields":{"sub":"data.user_id"}},
-		"profiles":["oidc-jwt"]
+		"profiles":["oidc-jwt"],
+		"upstreamOidc":{"issuer":"https://up.example.com","jwksUri":"https://up.example.com/jwks"}
 	}}`)
 
 	payload, status := e.exchange(t, tokenForm(profileCode(t, e, "oidc-jwt")))

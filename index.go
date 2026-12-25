@@ -22,8 +22,9 @@ type routeIndex struct {
 }
 
 type routeIndexEntry struct {
-	Route string    `json:"route"`
-	Exp   time.Time `json:"exp"`
+	Route   string    `json:"route"`
+	Profile string    `json:"profile,omitempty"`
+	Exp     time.Time `json:"exp"`
 }
 
 func openRouteIndex(path string) (*routeIndex, error) {
@@ -52,11 +53,11 @@ func indexKey(refresh string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func (i *routeIndex) Put(refresh, route string, ttl time.Duration) {
+func (i *routeIndex) Put(refresh, route, profile string, ttl time.Duration) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
-	i.m[indexKey(refresh)] = routeIndexEntry{Route: route, Exp: i.now().Add(ttl)}
+	i.m[indexKey(refresh)] = routeIndexEntry{Route: route, Profile: profile, Exp: i.now().Add(ttl)}
 	i.dirty = true
 
 	if len(i.m) > 100_000 {
@@ -64,16 +65,16 @@ func (i *routeIndex) Put(refresh, route string, ttl time.Duration) {
 	}
 }
 
-func (i *routeIndex) Get(refresh string) (string, bool) {
+func (i *routeIndex) Get(refresh string) (string, string, bool) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
 	entry, ok := i.m[indexKey(refresh)]
 	if !ok || i.now().After(entry.Exp) {
-		return "", false
+		return "", "", false
 	}
 
-	return entry.Route, true
+	return entry.Route, entry.Profile, true
 }
 
 func (i *routeIndex) pruneLocked() {

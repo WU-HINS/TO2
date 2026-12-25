@@ -1,7 +1,11 @@
 {
   "digitalplat": {
-    "mode": "oidc",
     "profiles": ["oauth2", "oidc", "oidc-jwt"],
+    "upstreamOidc": {
+      "issuer": "https://dashboard.digitalplat.org",
+      "jwksUri": "https://dashboard.digitalplat.org/oidc/jwks",
+      "algorithms": ["RS256"]
+    },
     "authorize": {
       "url": "https://dashboard.digitalplat.org/oidc/authorize",
       "scope": "openid profile email",

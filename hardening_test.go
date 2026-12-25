@@ -87,6 +87,14 @@ func hdNoRedirect() *http.Client {
 	}}
 }
 
+func hdProfilesFor(mode string) []string {
+	if mode == "oidc" {
+		return []string{"oidc"}
+	}
+
+	return []string{"oauth2"}
+}
+
 func hdNewEnv(t *testing.T, options hdOptions) *hdEnv {
 	t.Helper()
 
@@ -127,7 +135,7 @@ func hdNewEnv(t *testing.T, options hdOptions) *hdEnv {
 		hdRoute: map[string]any{
 			"authorize": map[string]any{"url": upstream.URL + "/auth", "scope": "profile"},
 			"token":     map[string]any{"url": upstream.URL + "/token"},
-			"mode":      mode,
+			"profiles":  hdProfilesFor(mode),
 			"profile": map[string]any{
 				"userInfo": map[string]any{"url": upstream.URL + "/userinfo"},
 				"fields":   map[string]any{"sub": "id"},

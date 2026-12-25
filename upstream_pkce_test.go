@@ -10,7 +10,8 @@ const upstreamPKCEMapping = `{
   "tr_1": {
     "authorize": {"url": "#UP#/auth", "scope": "openid profile email", "pkce": true},
     "token": {"url": "#UP#/token"},
-    "profile": {"userInfo": {"url": "#UP#/userinfo"}, "fields": {"sub": "id"}}
+    "profile": {"userInfo": {"url": "#UP#/userinfo"}, "fields": {"sub": "id"}},
+    "profiles": ["oauth2"]
   }
 }`
 
@@ -106,8 +107,8 @@ func TestBundledDigitalPlatAdapter(t *testing.T) {
 	if !adapter.Authorize.PKCE {
 		t.Fatal("digitalplat adapter must enable upstream PKCE")
 	}
-	if adapter.Mode != "oidc" {
-		t.Fatalf("digitalplat adapter mode = %q, want oidc", adapter.Mode)
+	if adapter.UpstreamOIDC == nil || adapter.UpstreamOIDC.JWKSURI != "https://dashboard.digitalplat.org/oidc/jwks" {
+		t.Fatalf("digitalplat adapter upstreamOidc = %+v", adapter.UpstreamOIDC)
 	}
 	for _, profile := range []string{"oauth2", "oidc", "oidc-jwt"} {
 		if !adapter.HasProfile(profile) {

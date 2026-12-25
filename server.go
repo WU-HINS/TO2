@@ -94,7 +94,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{id}/callback", s.handleCallback)
 	mux.HandleFunc("GET /{id}/.well-known/openid-configuration", s.handleDiscovery)
 	mux.HandleFunc("GET /{id}/{profile}/authorize", s.handleAuthorize)
-	mux.HandleFunc("GET /{id}/{profile}/callback", s.handleCallback)
 	mux.HandleFunc("GET /{id}/{profile}/.well-known/openid-configuration", s.handleDiscovery)
 
 	return withRecovery(limitedByIP(mux, s.limiter, s.cfg.TrustProxy))
@@ -197,23 +196,19 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if profile != "" && !mapping.HasProfile(profile) {
+	if profile == "" {
+		profile = mapping.DefaultProfile()
+	}
+	if !mapping.HasProfile(profile) {
 		writeOAuthError(w, http.StatusNotFound, "invalid_request", "unknown profile")
 
 		return
 	}
 
-	base := s.baseURL(r) + "/" + name
-	issuer := base
-	authorizationEndpoint := base + "/authorize"
-	if profile != "" {
-		issuer = base + "/" + profile
-		authorizationEndpoint = base + "/" + profile + "/authorize"
-	}
-
+	base := s.baseURL(r) + "/" + name + "/" + profile
 	document := map[string]any{
-		"issuer":                                issuer,
-		"authorization_endpoint":                authorizationEndpoint,
+		"issuer":                                base,
+		"authorization_endpoint":                base + "/authorize",
 		"token_endpoint":                        s.cfg.Issuer + "/token",
 		"userinfo_endpoint":                     s.cfg.Issuer + "/userinfo",
 		"response_types_supported":              []string{"code"},
@@ -222,17 +217,24 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_methods_supported":      []string{"S256"},
 	}
 
-	needsGatewayJWKS := false
-	if profile == "" {
-		needsGatewayJWKS = mapping.Mode == "oidc"
-	} else {
-		needsGatewayJWKS = profile == "oidc"
-	}
-
-	if needsGatewayJWKS && s.signer != nil {
-		document["jwks_uri"] = s.baseURL(r) + "/jwks.json"
-		document["id_token_signing_alg_values_supported"] = []string{s.signer.Algorithm()}
-		document["subject_types_supported"] = []string{"public"}
+	switch profile {
+	case "oidc":
+		if s.signer != nil {
+			document["jwks_uri"] = s.baseURL(r) + "/jwks.json"
+			document["id_token_signing_alg_values_supported"] = []string{s.signer.Algorithm()}
+			document["subject_types_supported"] = []string{"public"}
+		}
+	case "oidc-jwt":
+		// The id_token keeps the upstream signature: advertise the upstream
+		// issuer/JWKS verbatim.
+		if mapping.UpstreamOIDC != nil {
+			document["issuer"] = mapping.UpstreamOIDC.Issuer
+			document["jwks_uri"] = mapping.UpstreamOIDC.JWKSURI
+			if len(mapping.UpstreamOIDC.Algorithms) > 0 {
+				document["id_token_signing_alg_values_supported"] = mapping.UpstreamOIDC.Algorithms
+			}
+			document["subject_types_supported"] = []string{"public"}
+		}
 	}
 
 	writeJSON(w, http.StatusOK, document)
@@ -275,7 +277,10 @@ func (s *Server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	profile := r.PathValue("profile")
-	if profile != "" && !mapping.HasProfile(profile) {
+	if profile == "" {
+		profile = mapping.DefaultProfile()
+	}
+	if !mapping.HasProfile(profile) {
 		writeOAuthError(w, http.StatusNotFound, "invalid_request", "unknown profile")
 
 		return
@@ -415,15 +420,6 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	// The canonical callback is shared (/{id}/callback); the profile comes from
-	// the session. A profile-prefixed callback alias is still accepted, but it
-	// must agree with the session when present.
-	if profile := r.PathValue("profile"); profile != "" && profile != session.Profile {
-		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "profile mismatch")
-
-		return
-	}
-
 	query := r.URL.Query()
 
 	if tooLong(query.Get("state"), query.Get("code"), query.Get("client_id"), query.Get("redirect_uri"), query.Get("scope")) {
@@ -639,10 +635,9 @@ func (s *Server) routeForRefresh(refresh string) (string, string, bool) {
 	}
 
 	// Fall back to the persisted hash index: after a restart the in-memory route
-	// (and its mixed-mode profile) is gone, but the upstream token may still be
-	// valid for weeks. The adapter's default mode is used in that case.
-	if route, ok := s.index.Get(refresh); ok {
-		return route, "", true
+	// is gone, but the profile is persisted alongside the route hash.
+	if route, profile, ok := s.index.Get(refresh); ok {
+		return route, profile, true
 	}
 
 	return "", "", false
@@ -728,7 +723,7 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping,
 			}
 
 			// Persisted as a hash so a restart does not orphan a long-lived token.
-			s.index.Put(refresh, routeID, 30*24*time.Hour)
+			s.index.Put(refresh, routeID, profile, 30*24*time.Hour)
 		}
 	} else {
 		// The provider issued no token: the adapter defines the shape itself —
@@ -821,11 +816,8 @@ func effectiveProfile(mapping *Mapping, profile string) string {
 	if profile != "" {
 		return profile
 	}
-	if mapping.Mode == "oidc" {
-		return "oidc"
-	}
 
-	return ""
+	return mapping.DefaultProfile()
 }
 
 // wrapIDToken builds the OIDC envelope: same tokens, new signed id_token.

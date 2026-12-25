@@ -200,6 +200,14 @@ func rvLoadConfig(t *testing.T, prefixes, mappings string) (*Config, error) {
 }
 
 // rvMappingJSON 生成一个指向假上游的适配器定义（数据，不是代码）。
+func rvProfilesFor(mode string) []string {
+	if mode == "oidc" {
+		return []string{"oidc"}
+	}
+
+	return []string{"oauth2"}
+}
+
 func rvMappingJSON(t *testing.T, route, mode, upstream string) string {
 	t.Helper()
 
@@ -207,7 +215,7 @@ func rvMappingJSON(t *testing.T, route, mode, upstream string) string {
 		route: map[string]any{
 			"authorize": map[string]any{"url": upstream + "/auth", "scope": "profile"},
 			"token":     map[string]any{"url": upstream + "/token"},
-			"mode":      mode,
+			"profiles":  rvProfilesFor(mode),
 			"profile": map[string]any{
 				"userInfo": map[string]any{"url": upstream + "/userinfo"},
 				"fields":   map[string]any{"sub": "id"},
@@ -903,8 +911,8 @@ func TestReviewOIDCWrappingKeepsUpstreamTokens(t *testing.T) {
 	if got := claims["aud"]; got != rvClientID {
 		t.Errorf("aud = %v, want client_id %q", got, rvClientID)
 	}
-	if got := claims["iss"]; got != "https://gw.example.com/"+rvRouteOIDC {
-		t.Errorf("iss = %v, want issuer/{id}", got)
+	if got := claims["iss"]; got != "https://gw.example.com/"+rvRouteOIDC+"/oidc" {
+		t.Errorf("iss = %v, want issuer/{id}/oidc", got)
 	}
 	if got := claims["nonce"]; got != "rv-nonce-1" {
 		t.Errorf("nonce = %v, want 回填的 rv-nonce-1", got)
@@ -999,13 +1007,13 @@ func TestReviewTranslateRelayVerbatim(t *testing.T) {
 	}
 
 	want := rvRoundTrip(t, rvUpstreamToken)
+	delete(want, "id_token")
 	if !reflect.DeepEqual(payload, want) {
-		t.Fatalf("翻译模式必须与上游逐字段一致:\n got = %v\nwant = %v", payload, want)
+		t.Fatalf("oauth2 profile 必须透传其余字段并移除 id_token:\n got = %v\nwant = %v", payload, want)
 	}
 
-	// 上游自己的 id_token 必须原样，不得被网关重签。
-	if got := payload["id_token"]; got != "UP.ID.TOKEN" {
-		t.Errorf("id_token = %v, want 上游原值 UP.ID.TOKEN", got)
+	if got, has := payload["id_token"]; has {
+		t.Errorf("oauth2 profile 不得带 id_token，实际 = %v", got)
 	}
 
 	if document, status := env.getJSON(t, "/jwks.json"); status != http.StatusNotFound {

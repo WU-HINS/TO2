@@ -11,6 +11,7 @@ type indexProfile struct {
 	Label         string
 	ConnectorType string
 	IDToken       string
+	JWKS          string
 	Authorize     string
 	Callback      string
 	Discovery     string
@@ -92,13 +93,14 @@ var indexTemplate = template.Must(template.New("index").Parse(`<!doctype html>
   {{if .Profiles}}
   <h3>混合模式 · 按 URI 区分</h3>
   <table>
-    <tr><th>profile</th><td><strong>Authorize / Callback</strong></td><th>下游连接器</th><th>id_token</th></tr>
+    <tr><th>profile</th><th>Authorize / Callback</th><th>下游连接器</th><th>id_token</th><th>JWKS</th></tr>
     {{range .Profiles}}
     <tr>
       <th><code>{{.Name}}</code><br><span class="muted">{{.Label}}</span></th>
       <td><code>{{.Authorize}}</code><br><code>{{.Callback}}</code></td>
       <td>{{.ConnectorType}}</td>
       <td>{{.IDToken}}</td>
+      <td>{{if .JWKS}}<code>{{.JWKS}}</code>{{else}}<span class="muted">—</span>{{end}}</td>
     </tr>
     {{end}}
   </table>
@@ -158,15 +160,16 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 
 	for _, id := range ids {
 		m := s.mappings[id]
-		mode := m.Mode
-		if mode == "" {
-			mode = "translate"
+		defaultProfile := m.DefaultProfile()
+		modeClass := "translate"
+		if defaultProfile == "oidc" || defaultProfile == "oidc-jwt" {
+			modeClass = "oidc"
 		}
 
 		provider := indexProvider{
 			ID:                 id,
-			Mode:               mode,
-			IsOIDC:             mode == "oidc",
+			Mode:               modeClass,
+			IsOIDC:             modeClass == "oidc",
 			UpstreamAuthorize:  m.Authorize.URL,
 			UpstreamToken:      m.Token.URL,
 			UpstreamUserInfo:   m.Profile.UserInfo.URL,
@@ -182,12 +185,17 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			GatewayUserInfo:    base + "/userdata",
 			GatewayUserInfoAlt: base + "/userinfo",
 		}
-		if provider.IsOIDC {
-			provider.ModeLabel = "oidc（网关重签 id_token）"
+		provider.ModeLabel = "默认 profile: " + defaultProfile
+		switch defaultProfile {
+		case "oidc":
 			provider.ConnectorType = "OIDC（Logto OIDC connector）"
 			provider.GatewayJWKS = base + "/jwks.json"
-		} else {
-			provider.ModeLabel = "translate（OAuth2→OAuth2，令牌透传）"
+		case "oidc-jwt":
+			provider.ConnectorType = "OIDC（Logto OIDC connector）"
+			if m.UpstreamOIDC != nil {
+				provider.GatewayJWKS = m.UpstreamOIDC.JWKSURI
+			}
+		default:
 			provider.ConnectorType = "OAuth2（Logto OAuth2 connector）"
 		}
 
@@ -207,10 +215,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 				entry.Label = "下游 OIDC，网关签发 id_token"
 				entry.ConnectorType = "OIDC"
 				entry.IDToken = "网关重签 / 代签（ES384，5min）"
+				entry.JWKS = base + "/jwks.json"
 			case "oidc-jwt":
 				entry.Label = "下游 OIDC，上游签名透穿"
 				entry.ConnectorType = "OIDC"
-				entry.IDToken = "上游 id_token 原样（Logto jwksUri 填上游）"
+				entry.IDToken = "上游 id_token 原样"
+				if m.UpstreamOIDC != nil {
+					entry.JWKS = m.UpstreamOIDC.JWKSURI
+				}
 			}
 			provider.Profiles = append(provider.Profiles, entry)
 		}

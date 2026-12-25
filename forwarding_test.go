@@ -151,7 +151,8 @@ const mappingTemplate = `{"tr_1":{
   "client":{"id":"upstream-client"},
   "authorize":{"url":"#UP#/auth","scope":"profile"},
   "token":{"url":"#UP#/token"},
-  "profile":{"userInfo":{"url":"#UP#/userinfo"},"fields":{"sub":"id"}}
+  "profile":{"userInfo":{"url":"#UP#/userinfo"},"fields":{"sub":"id"}},
+  "profiles":["oauth2"]
 }}`
 
 // authorize performs the browser leg and returns the redirect + session.
@@ -263,7 +264,10 @@ func TestTokenIsRelayedVerbatim(t *testing.T) {
 		t.Fatalf("status = %d payload=%v", status, payload)
 	}
 
-	if payload["id_token"] != "UP.ID.TOKEN" || payload["access_token"] != "UP-AT-1" ||
+	if _, has := payload["id_token"]; has {
+		t.Fatalf("oauth2 profile must strip the upstream id_token: %v", payload)
+	}
+	if payload["access_token"] != "UP-AT-1" ||
 		payload["refresh_token"] != "UP-RT-1" || payload["scope"] != "profile" {
 		t.Fatalf("token response was modified: %v", payload)
 	}
@@ -330,8 +334,11 @@ func TestRefreshIsForwarded(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("refresh status = %d payload=%v", status, second)
 	}
-	if second["access_token"] != "UP-AT-2" || second["id_token"] != "UP.ID.TOKEN.2" {
+	if second["access_token"] != "UP-AT-2" {
 		t.Fatalf("refresh response was modified: %v", second)
+	}
+	if _, has := second["id_token"]; has {
+		t.Fatalf("oauth2 profile must strip the upstream id_token on refresh: %v", second)
 	}
 }
 
@@ -641,7 +648,7 @@ func TestOIDCWrappingKeepsTokensAndAddsIDToken(t *testing.T) {
 	  "client":{"id":"upstream-client"},
 	  "authorize":{"url":"#UP#/auth"},
 	  "token":{"url":"#UP#/token"},
-	  "mode":"oidc",
+	  "profiles":["oidc"],
 	  "profile":{"userInfo":{"url":"#UP#/userinfo"},"fields":{"sub":"id","name":"username"}}
 	}}`)
 
@@ -665,7 +672,7 @@ func TestOIDCWrappingKeepsTokensAndAddsIDToken(t *testing.T) {
 
 	expected := map[string]string{
 		"sub": "u-1", "username": "nick", "aud": "logto",
-		"iss": "https://gw.example.com/oidc_1", "nonce": "n-1",
+		"iss": "https://gw.example.com/oidc_1/oidc", "nonce": "n-1",
 	}
 	for key, want := range expected {
 		if got, _ := claims[key].(string); got != want {
@@ -680,7 +687,7 @@ func TestOIDCDiscoveryAndJWKS(t *testing.T) {
 	  "client":{"id":"up"},
 	  "authorize":{"url":"#UP#/auth"},
 	  "token":{"url":"#UP#/token"},
-	  "mode":"oidc",
+	  "profiles":["oidc"],
 	  "profile":{"userInfo":{"url":"#UP#/userinfo"},"fields":{"sub":"id"}}
 	}}`)
 
@@ -917,7 +924,7 @@ func TestRedirectRejectsQueryAndPlainHTTP(t *testing.T) {
 }
 
 func TestOIDCTokenSourceNeedsPath(t *testing.T) {
-	_, err := loadEnv(t, `{"o_1":{"authorize":{"url":"https://u/a"},"token":{"url":"https://u/t"},"mode":"oidc","profile":{"source":"token","fields":{"sub":"id"}}}}`, "o_1")
+	_, err := loadEnv(t, `{"o_1":{"authorize":{"url":"https://u/a"},"token":{"url":"https://u/t"},"profiles":["oidc"],"profile":{"source":"token","fields":{"sub":"id"}}}}`, "o_1")
 
 	if err == nil {
 		t.Fatal("mode=oidc with source=token and no path must be rejected")
@@ -1225,7 +1232,7 @@ func TestRouteIndexPersistsOnlyHashes(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 
-	index.Put("UP-RT-SECRET", "af_1", time.Hour)
+	index.Put("UP-RT-SECRET", "af_1", "oauth2", time.Hour)
 
 	if err := index.Flush(); err != nil {
 		t.Fatalf("flush: %v", err)
@@ -1245,8 +1252,8 @@ func TestRouteIndexPersistsOnlyHashes(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 
-	if route, ok := reopened.Get("UP-RT-SECRET"); !ok || route != "af_1" {
-		t.Fatalf("route = %q ok=%v", route, ok)
+	if route, profile, ok := reopened.Get("UP-RT-SECRET"); !ok || route != "af_1" || profile != "oauth2" {
+		t.Fatalf("route = %q profile = %q ok=%v", route, profile, ok)
 	}
 }
 
@@ -1414,7 +1421,7 @@ func TestDiscoveryHasNoJWKS(t *testing.T) {
 	var document map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&document)
 
-	if document["issuer"] != "https://gw.example.com/tr_1" {
+	if document["issuer"] != "https://gw.example.com/tr_1/oauth2" {
 		t.Fatalf("issuer = %v", document["issuer"])
 	}
 	if _, ok := document["jwks_uri"]; ok {

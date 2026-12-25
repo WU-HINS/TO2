@@ -19,16 +19,23 @@ type Mapping struct {
 	Token     TokenSpec     `json:"token"`
 	Response  ResponseSpec  `json:"response"`
 	Profile   ProfileSpec   `json:"profile"`
-	// Mode: translate = OAuth2 -> OAuth2 (tokens untouched);
-	//       oidc      = OAuth2 -> OIDC (new id_token + JWKS envelope).
-	Mode string `json:"mode"`
-	// Profiles adds mixed-mode URI endpoints under /{id}/{profile}/...:
+	// Profiles is the only downstream-mode switch (the legacy `mode` field is
+	// gone):
 	//   oauth2    - downstream OAuth2, upstream id_token stripped
 	//   oidc      - downstream OIDC, gateway-signed id_token
 	//   oidc-jwt  - downstream OIDC, upstream id_token passed through untouched
 	Profiles []string `json:"profiles"`
+	// UpstreamOIDC describes the upstream OIDC provider for the oidc-jwt
+	// profile so discovery can advertise the real JWKS location.
+	UpstreamOIDC *UpstreamOIDCSpec `json:"upstreamOidc"`
 
 	http *http.Client
+}
+
+type UpstreamOIDCSpec struct {
+	Issuer     string   `json:"issuer"`
+	JWKSURI    string   `json:"jwksUri"`
+	Algorithms []string `json:"algorithms"`
 }
 
 type AuthorizeSpec struct {
@@ -97,6 +104,16 @@ func (m *Mapping) HasProfile(profile string) bool {
 	return false
 }
 
+// DefaultProfile is the profile served by the bare /{id}/... entry (and used
+// when a refresh token has no remembered profile). It is the first declared one.
+func (m *Mapping) DefaultProfile() string {
+	if len(m.Profiles) == 0 {
+		return ""
+	}
+
+	return m.Profiles[0]
+}
+
 // Ready is always true: adapters ship with the binary and hold no credentials.
 func (m *Mapping) Ready() (bool, string) { return true, "" }
 
@@ -127,14 +144,11 @@ func (m *Mapping) Validate() error {
 	if m.Profile.Source != "userinfo" && m.Profile.Source != "token" {
 		return fmt.Errorf("profile.source must be userinfo or token")
 	}
-	if m.Mode != "" && m.Mode != "translate" && m.Mode != "oidc" {
-		return fmt.Errorf("mode must be translate or oidc")
-	}
 	if m.Profile.Fields.Subject == "" {
 		return fmt.Errorf("profile.fields.sub must be declared explicitly")
 	}
-	if m.Mode == "oidc" && m.Profile.Source == "token" && m.Profile.Path == "" {
-		return fmt.Errorf("mode=oidc with profile.source=token needs profile.path: otherwise the whole token document becomes id_token claims")
+	if len(m.Profiles) == 0 {
+		return fmt.Errorf("profiles is required (want at least one of oauth2, oidc, oidc-jwt)")
 	}
 	for _, profile := range m.Profiles {
 		switch profile {
@@ -146,11 +160,23 @@ func (m *Mapping) Validate() error {
 	if m.HasProfile("oidc") && m.Profile.Source == "token" && m.Profile.Path == "" {
 		return fmt.Errorf("profiles=oidc with profile.source=token needs profile.path: otherwise the whole token document becomes id_token claims")
 	}
+	if m.HasProfile("oidc-jwt") {
+		if m.UpstreamOIDC == nil || m.UpstreamOIDC.JWKSURI == "" {
+			return fmt.Errorf("profiles=oidc-jwt requires upstreamOidc.jwksUri")
+		}
+		if m.UpstreamOIDC.Issuer == "" {
+			return fmt.Errorf("profiles=oidc-jwt requires upstreamOidc.issuer")
+		}
+	}
 
 	return nil
 }
 
 func (m *Mapping) withDefaults() {
+	if len(m.Profiles) == 0 {
+		// Keep single-mode adapters terse: absent profiles means pure OAuth2 out.
+		m.Profiles = []string{"oauth2"}
+	}
 	if m.Authorize.ResponseType == "" {
 		m.Authorize.ResponseType = "code"
 	}

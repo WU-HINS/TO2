@@ -42,7 +42,7 @@ func TestIndexPageListsAdapters(t *testing.T) {
 }
 
 func TestIndexPageShowsOIDCMode(t *testing.T) {
-	e := newEnv(t, `{"tr_1":{"mode":"oidc","authorize":{"url":"#UP#/auth"},"token":{"url":"#UP#/token"},"profile":{"userInfo":{"url":"#UP#/userinfo"},"fields":{"sub":"id"}}}}`)
+	e := newEnv(t, `{"tr_1":{"profiles":["oidc"],"authorize":{"url":"#UP#/auth"},"token":{"url":"#UP#/token"},"profile":{"userInfo":{"url":"#UP#/userinfo"},"fields":{"sub":"id"}}}}`)
 
 	resp, err := http.Get(e.gateway.URL + "/")
 	if err != nil {
