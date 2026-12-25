@@ -701,7 +701,10 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, mapping *Mapping,
 		return
 	}
 
-	response := document
+	// Drop top-level null optional fields (e.g. `"refresh_token": null`).
+	// They carry no value, and strict clients such as Logto's OIDC connector
+	// validate optionals as absent-or-typed, not nullable.
+	response := dropNullFields(document)
 
 	if token, ok := document["access_token"].(string); ok && token != "" {
 		expires := intAtPath(document, "expires_in")
@@ -818,6 +821,22 @@ func effectiveProfile(mapping *Mapping, profile string) string {
 	}
 
 	return mapping.DefaultProfile()
+}
+
+// dropNullFields returns a shallow copy without keys whose value is nil, so a
+// provider's explicit JSON nulls do not trip strict optional-field validators.
+func dropNullFields(document map[string]any) map[string]any {
+	out := make(map[string]any, len(document))
+
+	for key, value := range document {
+		if value == nil {
+			continue
+		}
+
+		out[key] = value
+	}
+
+	return out
 }
 
 // wrapIDToken builds the OIDC envelope: same tokens, new signed id_token.

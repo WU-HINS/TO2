@@ -256,3 +256,26 @@ func TestMixedAuthorizeUsesSharedCallback(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedDropsNullTokenFields(t *testing.T) {
+	e := newEnv(t, `{"tr_1":{
+		"authorize":{"url":"#UP#/auth"},
+		"token":{"url":"#UP#/nulltoken"},
+		"profile":{"source":"token","path":"data","fields":{"sub":"data.user_id"}},
+		"profiles":["oidc-jwt"],
+		"upstreamOidc":{"issuer":"https://up.example.com","jwksUri":"https://up.example.com/jwks"}
+	}}`)
+
+	payload, status := e.exchange(t, tokenForm(profileCode(t, e, "oidc-jwt")))
+	if status != http.StatusOK {
+		t.Fatalf("token exchange = %d %v", status, payload)
+	}
+	if payload["id_token"] != "UP.ID.TOKEN" || payload["access_token"] != "UP-AT-1" {
+		t.Fatalf("token values were altered: %v", payload)
+	}
+	for _, key := range []string{"refresh_token", "expires_in", "token_type", "scope"} {
+		if _, has := payload[key]; has {
+			t.Fatalf("null field %q must be dropped, got %v", key, payload[key])
+		}
+	}
+}

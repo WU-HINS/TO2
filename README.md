@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:2.0.0
+  ghcr.io/wu-hins/to2:2.0.1
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.0.0" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.0.1" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -195,6 +195,8 @@ GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有
 
 `oidc-jwt` 的 discovery 会写出 **上游自己的** `issuer` 与 `jwks_uri`（来自 `upstreamOidc`），因为 id_token 保留上游签名；`oidc` 的 discovery 写网关的 `/jwks.json`。
 
+令牌响应里**值为 `null` 的顶层可选字段会被剔除**（如 `"refresh_token": null`），避免严格客户端（Logto OIDC 连接器把可选字段当「缺省或字符串」校验，而不是 null）。有值的令牌一个字节都不改。
+
 ---
 
 ## 首页
@@ -219,7 +221,7 @@ GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有
 
 ```bash
 go vet ./...
-go test -race -count=1 ./...     # 75 个测试
+go test -race -count=1 ./...     # 76 个测试
 make docker-check                # Dockerfile 结构自检
 ```
 

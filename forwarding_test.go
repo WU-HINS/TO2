@@ -72,6 +72,9 @@ func newEnv(t testing.TB, mappingTemplate string) *env {
 				_, _ = w.Write([]byte(`{"access_token":"UP-AT-2","refresh_token":"UP-RT-2","id_token":"UP.ID.TOKEN.2","token_type":"Bearer","expires_in":1800}`))
 			}
 
+		case "/nulltoken": // OIDC token with explicit null optionals
+			_, _ = w.Write([]byte(`{"id_token":"UP.ID.TOKEN","access_token":"UP-AT-1","refresh_token":null,"expires_in":null,"token_type":null,"scope":null}`))
+
 		case "/afdian/token": // envelope shape, no access_token at all
 			if r.Form.Get("code") != "good-code" {
 				_, _ = w.Write([]byte(`{"ec":400,"data":{"error":"invalid_grant"}}`))
