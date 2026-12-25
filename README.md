@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:2.0.2
+  ghcr.io/wu-hins/to2:2.1.0
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.0.2" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.1.0" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -148,7 +148,7 @@ location / {
 
 ## 适配器
 
-内置 **afdian**：`adapters/afdian.json`，编译进二进制，不需要额外配置。
+内置 **afdian**：`adapters/afdian.json`，编译进二进制，不需要额外配置（`profiles: [oauth2, oidc]`；无令牌上游，profile 随换码返回并由网关代签 `oidc`）。
 内置 **digitalplat**：`adapters/digitalplat.json`，对接 DigitalPlat One（`profiles: [oauth2, oidc, oidc-jwt]`，`upstreamOidc` 指向其 issuer/JWKS；授权端点强制 PKCE）。
 
 新增一个 provider：往 `adapters/` 放一个 JSON，重新编译。字段含义见 [docs/DEPLOY.md](docs/DEPLOY.md)。
@@ -223,7 +223,7 @@ GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有
 
 ```bash
 go vet ./...
-go test -race -count=1 ./...     # 76 个测试
+go test -race -count=1 ./...     # 77 个测试
 make docker-check                # Dockerfile 结构自检
 ```
 

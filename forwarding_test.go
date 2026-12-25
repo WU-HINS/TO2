@@ -859,8 +859,11 @@ func TestBundledAdaptersShipWithTheBinary(t *testing.T) {
 	if ready, reason := afdian.Ready(); !ready {
 		t.Fatalf("bundled adapter must be ready: %s", reason)
 	}
-	if afdian.Profile.Fields.Subject != "data.user_id" {
+	if afdian.Profile.Fields.Subject != "user_id" {
 		t.Fatalf("bundled sub mapping = %q", afdian.Profile.Fields.Subject)
+	}
+	if !afdian.HasProfile("oauth2") || !afdian.HasProfile("oidc") {
+		t.Fatalf("bundled afdian profiles = %v", afdian.Profiles)
 	}
 }
 

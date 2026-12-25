@@ -1,9 +1,9 @@
 {
   "afdian": {
-    "profiles": ["oauth2"],
+    "profiles": ["oauth2", "oidc"],
     "authorize": {"url": "https://ifdian.net/oauth2/authorize", "scope": "basic"},
     "token":     {"url": "https://ifdian.net/api/oauth2/access_token"},
     "profile":   {"source": "token", "path": "data", "cacheTtlSeconds": 600,
-                  "fields": {"sub": "data.user_id"}}
+                  "fields": {"sub": "user_id"}}
   }
 }

@@ -279,3 +279,32 @@ func TestMixedDropsNullTokenFields(t *testing.T) {
 		}
 	}
 }
+
+func TestAfdianOIDCProfileSignsFromTokenSource(t *testing.T) {
+	e := newEnv(t, `{"tr_1":{
+		"authorize":{"url":"#UP#/auth","scope":"basic"},
+		"token":{"url":"#UP#/afdian/token"},
+		"profile":{"source":"token","path":"data","fields":{"sub":"user_id"}},
+		"profiles":["oauth2","oidc"]
+	}}`)
+
+	payload, status := e.exchange(t, tokenForm(profileCode(t, e, "oidc")))
+	if status != http.StatusOK {
+		t.Fatalf("token exchange = %d %v", status, payload)
+	}
+
+	idToken, _ := payload["id_token"].(string)
+	if idToken == "" {
+		t.Fatalf("oidc profile must mint an id_token, got %v", payload)
+	}
+	claims := jwtClaims(t, idToken)
+	if claims["sub"] != "u-1" {
+		t.Fatalf("sub = %v", claims["sub"])
+	}
+	if claims["iss"] != "https://gw.example.com/tr_1/oidc" {
+		t.Fatalf("iss = %v", claims["iss"])
+	}
+	if payload["access_token"] == "" || payload["access_token"] == "UP-AT-1" {
+		t.Fatalf("expected an opaque handle as access_token, got %v", payload["access_token"])
+	}
+}
