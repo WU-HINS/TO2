@@ -64,13 +64,13 @@ docker run -d --name to2 --restart unless-stopped \
   -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:2.2.0
+  ghcr.io/wu-hins/to2:2.2.1
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.2.0" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.2.1" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -213,7 +213,7 @@ GET /{id}/{profile}/.well-known/openid-configuration   # 仅 oidc / oidc-jwt 有
 
 - 网关**不做客户端认证**：client_id/secret 原样转发，真正的认证在上游。
 - 因此部署前提：**同信任域**（内网/自建）、上游强制校验 secret、反代层限流与失败监控。
-- 回调白名单是全局的；多租户请拆实例。
+- 回调白名单**只比对 scheme + 主机名（含端口）**，路径不参与校验：白名单内主机的任意路径都会被放行；同主机多客户端共享同一份放行范围。多租户请拆实例。
 - 下游 PKCE 可选（强制会挡住不带 PKCE 的客户端）；上游 PKCE 由适配器的 `authorize.pkce` 逐提供方开启。
 - 完整评审与处置记录见 `docs/REVIEW-*.md`（四轮，已收敛）。
 
