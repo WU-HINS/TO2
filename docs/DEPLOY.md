@@ -4,7 +4,7 @@
 
 ```bash
 # 唯一必填
-export ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/"
+export ADAPTER_REDIRECT_PREFIXES="https://logto.example.com"
 
 # 可选
 export ADAPTER_ADDR=":8080"

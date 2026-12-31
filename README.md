@@ -47,7 +47,7 @@ curl -s localhost:8080/healthz
 `.env.example` 里有全部变量和注释；最小可用只需要一条：
 
 ```dotenv
-ADAPTER_REDIRECT_PREFIXES=https://logto.example.com/callback/
+ADAPTER_REDIRECT_PREFIXES=https://logto.example.com
 ```
 
 然后 `docker compose up -d`。compose 文件已经处理好只读根文件系统、`cap_drop: ALL`、192 MB 内存上限、自探针，以及 `./data` 挂给 refresh 路由索引。
@@ -61,16 +61,16 @@ docker run -d --name to2 --restart unless-stopped \
   --cap-drop ALL --security-opt no-new-privileges \
   --memory 192m \
   -v "$PWD/data:/data" \
-  -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com/callback/" \
+  -e ADAPTER_REDIRECT_PREFIXES="https://logto.example.com" \
   -e ADAPTER_ISSUER="https://gw.example.com" \
   -e ADAPTER_ROUTE_INDEX="/data/routes.json" \
-  ghcr.io/wu-hins/to2:2.1.0
+  ghcr.io/wu-hins/to2:2.2.0
 ```
 
 ### 方式三：裸二进制 / systemd
 
 ```bash
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.1.0" -o to2 .
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=2.2.0" -o to2 .
 ./to2            # 读环境变量；-version 打印版本，-health 做自检
 ```
 
@@ -111,7 +111,7 @@ location / {
 
 | 变量 | 说明 |
 | --- | --- |
-| `ADAPTER_REDIRECT_PREFIXES` | 允许的回调 URI 前缀（逗号分隔）。不填拒绝启动。 |
+| `ADAPTER_REDIRECT_PREFIXES` | 允许的回调**主机**（scheme + host[:port]，逗号分隔）。只比对主机名，路径不参与校验。不填拒绝启动。 |
 
 ### 可选
 

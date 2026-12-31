@@ -2,7 +2,6 @@ package main
 
 import (
 	"net/url"
-	"path"
 	"strings"
 )
 
@@ -68,27 +67,17 @@ func allowedRedirect(raw string, prefixes []string) bool {
 	return false
 }
 
-func redirectMatches(request *url.URL, prefix string) bool {
-	allowed, err := url.Parse(prefix)
+// redirectMatches compares the origin only: scheme + host (+ explicit port).
+// The path is deliberately ignored — any path on an allowed host is accepted,
+// so a single allowlist entry per host is enough and it survives endpoint
+// moves (e.g. Logto moving its callback path).
+func redirectMatches(request *url.URL, allowedEntry string) bool {
+	allowed, err := url.Parse(allowedEntry)
 	if err != nil || allowed.Host == "" || strings.ToLower(allowed.Scheme) != strings.ToLower(request.Scheme) {
 		return false
 	}
-	if normalizedHost(allowed) != normalizedHost(request) {
-		return false
-	}
 
-	requestPath := request.Path
-	if requestPath == "" {
-		requestPath = "/"
-	}
-	requestPath = path.Clean(requestPath)
-
-	allowedPath := path.Clean("/" + strings.TrimPrefix(allowed.Path, "/"))
-	if allowedPath == "/" {
-		return true
-	}
-
-	return requestPath == allowedPath || strings.HasPrefix(requestPath, allowedPath+"/")
+	return normalizedHost(allowed) == normalizedHost(request)
 }
 
 func normalizedHost(u *url.URL) string {

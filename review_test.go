@@ -720,7 +720,7 @@ func TestReviewClientCredentialsForwardedVerbatim(t *testing.T) {
 	}
 }
 
-// ---------- 2) 回调白名单 ----------
+// ---------- 2) 回调白名单（只比对主机名） ----------
 
 func TestReviewRedirectAllowlist(t *testing.T) {
 	env := rvNewEnv(t, rvTranslate(t))
@@ -731,12 +731,15 @@ func TestReviewRedirectAllowlist(t *testing.T) {
 		"https://client.example.com:443/callback/x",
 		"https://client.example.com/callback/",
 		"https://client.example.com/callback",
+		// 只校验主机名：同主机下任意路径都放行
+		"https://client.example.com/callback-other/x",
+		"https://client.example.com/any/path",
+		"https://client.example.com/",
 		"https://second.example.com/any/path",
 		"https://second.example.com/",
 	}
 
 	rejected := []string{
-		"https://client.example.com/callback-other/x",
 		"https://client.example.com.evil/callback/x",
 		"https://client.example.com:8443/callback/x",
 		"https://client.example.com/callback/../admin",
@@ -746,6 +749,7 @@ func TestReviewRedirectAllowlist(t *testing.T) {
 		"https://client.example.com/callback/x#frag",
 		"http://client.example.com/callback/x",
 		"https://second.example.com.evil/x",
+		"https://unknown.example.com/any/path",
 	}
 
 	for _, redirect := range accepted {
